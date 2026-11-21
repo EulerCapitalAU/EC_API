@@ -6,6 +6,7 @@ Created on Mon Aug 25 18:58:16 2025
 @author: dexter
 """
 from typing import Union, Any
+from enum import Enum
 from dataclasses import dataclass, asdict
 
 #from EC_API.common.tick import TickBuffer
@@ -19,8 +20,10 @@ from EC_API.common.tick_buffers_ext import StatConfig as CPPStatConfig
 
 type TickBuffer = Union[SlidingWindowBuffer, RingBuffer]
 
-default_buf = SlidingWindowBuffer(DataExtractionPolicy.ExtractTradeTickCQG, 10.0,0.0)
 
+DATA_EXT_POLICY_MAP = {
+    "extract_trade_tick_cqg": DataExtractionPolicy.ExtractTradeTickCQG
+    }
 
 STAT_TYPE_MAP = {
     "ohlcv": StatType.OHLCV,
@@ -29,6 +32,23 @@ STAT_TYPE_MAP = {
     "median":StatType.MEDIAN
   }
 
+
+DEFAULT_SW_BUF_CFG: dict[str, Any] = {
+    "policy" : DATA_EXT_POLICY_MAP["extract_trade_tick_cqg"],
+    "window": 10.0,
+    "tick_size": 0,
+    "stat_config": CPPStatConfig(
+        cal_ohlcv = True,
+        cal_moment = False,
+        cal_vwap = False,
+        cal_median = False
+        )
+    }
+
+class CppBufferType(Enum):
+    SlidingWindowBuffer = "SlidingWindowBuffer"
+    RIngBuffer = "RingBuffer"
+    
 class DataFeed:
     """
     DataFeed is a container class.
@@ -47,19 +67,22 @@ class DataFeed:
     def __init__(
         self,
         symbol: str = "",
-        tick_buffer: TickBuffer = default_buf,
-        stat_config: CPPStatConfig = CPPStatConfig(),
+        buffer_type: CppBufferType = CppBufferType.SlidingWindowBuffer,
+        buffer_cfg: dict[str, Any] = DEFAULT_SW_BUF_CFG
     ):
         # Configs
-        self.stat_config: CPPStatConfig = stat_config
-        self.cpp_stat_config = stat_config
-        self.cpp_buffer = tick_buffer # only one buffer per DataFeed
+        #self.stat_config: CPPStatConfig = stat_config
+        #self.cpp_stat_config = stat_config
+        
+        # only one buffer per DataFeed
+        if buffer_type is CppBufferType.SlidingWindowBuffer:
+            self.cpp_buffer: TickBuffer = SlidingWindowBuffer(**buffer_cfg) 
+        elif buffer_type is CppBufferType.RIngBuffer:
+            self.cpp_buffer: TickBuffer = RingBuffer(**buffer_cfg) 
 
         self.symbol: str = symbol
         self.stat_snapshot: dict[str,tuple[Any]] = dict() # update
         
-        
-
         #self.tick_buffer: TickBuffer = tick_buffer
         #self.min_n: int = min_n
         #self.calculators: dict = calculators
@@ -69,12 +92,16 @@ class DataFeed:
         # ----
         
     def get_stat_snapshot(self, stat_name: str) -> tuple | None:
+        # Pull based method
         if STAT_TYPE_MAP.get(stat_name):
             return self.cpp_buffer.get_stat_snapshot(STAT_TYPE_MAP[stat_name])
         else: return
             
     def get_stat_snapshot_batch(self) -> dict:
         return self.cpp_buffer.get_stat_snapshot_batch()
+    
+    def push_stat_snapshot(self, stat_name: str) -> tuple | None:
+        ...
     
     def on_tick(self, raw: tuple) -> None: # main methods to updates all attribute and statistics
         # add tick, compute new stat, tick eviction
