@@ -63,7 +63,8 @@ class ControlPanel:
         
         await self._add_stream_data_engine(stream_name)
         
-        # !!! Setup Monitor DataFeed later
+        # !!! Might need to change stream_name
+        await self._add_datafeed_monitor_engine(stream_name)
         
     async def remove_datafeed(self, symbol: str) -> None:
         stream_name = "mkt_data:trade_tick:"+symbol
@@ -71,30 +72,30 @@ class ControlPanel:
         # !!! check if any servive is actively using it
         
         self.feeds_in_use_data_engine.remove(stream_name)
+        await self._remove_datafeed_monitor_engine(stream_name)
+
         await self._remove_stream_data_engine(stream_name)
+        
 
     async def remove_all_datafeeds(self): 
         for feed in self.list_active_datafeeds():
-            # !!! check if any servive is actively using it
-
+            # !!! check if any servive is actively using it (by strategy or 
+            # other services other than data+monitor)
+            
+            #!!! might need to change feed into a name
+            await self._remove_datafeed_monitor_engine(feed)
             await self._remove_stream_data_engine(feed)
 
         self.feeds_in_use_data_engine.clear()
     
-    # Strategy Engine
-    async def add_datafeed_in_use(self, symbol: str) -> None: ...
-    async def remove_datafeed_in_use(self, symbol: str) -> None: ...
-    async def remove_all_datafeeds_in_use(self):...
-    async def list_datafeeds_in_use(self) -> list[str]:...
-
     # ------ Trade Engine functions ------
-    async def _add_stream_trade_engine(self, stream_name: str) -> None: 
+    async def enable_tradefeeds_trade_engine(self, stream_name: str) -> None: 
         await self.channel.broadcast(
             ("CMD:add_stream", stream_name), 
             self.CMD_CTRL_trade_engine
             )
         
-    async def _remove_stream_trade_engine(self, stream_name:str) -> None: 
+    async def disable_tradefeeds_trade_engine(self, stream_name:str) -> None: 
         await self.channel.broadcast(
             ("CMD:remove_stream", stream_name), 
             self.CMD_CTRL_trade_engine
@@ -142,8 +143,6 @@ class ControlPanel:
             self.CMD_CTRL_trade_engine
             )
 
-
-    
     # ------ Data Engine functions ------
     async def _add_stream_data_engine(self, stream_name: str) -> None:
         await self.channel.broadcast(
@@ -187,15 +186,16 @@ class ControlPanel:
             self.CMD_CTRL_data_engine
             )
         
-    # ------ Monitor Engine functions ------
-    async def start_monitor_engine(self) -> None:
+    # ------ Monitor Engine functions ------       
+    async def _add_datafeed_monitor_engine(self, datafeed_name: str) -> None:
         await self.channel.broadcast(
-            ("CMD:start_engine", ""), 
+            ("CMD:add_datafeeds", ""), 
             self.CMD_CTRL_monitor_engine
             )
-    async def stop_monitor_engine(self) -> None:
+        
+    async def _remove_datafeed_monitor_engine(self, datafeed_name: str) -> None:
         await self.channel.broadcast(
-            ("CMD:stop_engine", ""), 
+            ("CMD:remove_datafeeds", ""),              
             self.CMD_CTRL_monitor_engine
             )
         
@@ -217,6 +217,12 @@ class ControlPanel:
             )
     
     async def set_datafeeds_config(self) -> None:...
+            # pass a dict in msgpack to the engine
+    # ------ Strategy Engine ------
+    async def add_datafeed_in_use(self, symbol: str) -> None: ...
+    async def remove_datafeed_in_use(self, symbol: str) -> None: ...
+    async def remove_all_datafeeds_in_use(self):...
+    async def list_datafeeds_in_use(self) -> list[str]:...
 
 # ----- Control Panel Setup
 def make_lifespan(cfg_path: str):
@@ -277,11 +283,35 @@ async def _feeds_partial(request: Request, control_panel: ControlPanel):
         {"symbols": feeds}
     )
 
+async def _trades_partial(request: Request, control_panel: ControlPanel):
+    trade_symbols = control_panel.list_active_trade_symbols()
+    return templates.TemplateResponse(
+        request,
+        "partials/trade_symbols.html",
+        {"trade_symbols": trade_symbols}
+    )
+
 @router.get("/ui/feeds", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def ui_feeds(request: Request, control_panel: ControlPanel = Depends(get_control_panel)):
     return await _feeds_partial(request, control_panel)
 
+@router.get("/ui/trades", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def ui_trades(request: Request, control_panel: ControlPanel = Depends(get_control_panel)):
+    return await _trades_partial(request, control_panel)
+
 # ----- Trade Engine -----
+@router.port("/action/tradefeeds/enable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def action_enable_tradefeeds_trade_engine(
+    request: Request, control_panel: ControlPanel = Depends(get_control_panel)
+    ) -> None:
+    await control_panel.enable_tradefeeds_trade_engine()
+
+@router.port("/action/tradefeeds/disable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def action_disable_tradefeeds_trade_engine(
+    request: Request, control_panel: ControlPanel = Depends(get_control_panel)
+    ) -> None:
+    await control_panel.disable_tradefeeds_trade_engine()
+
 @router.post("/action/cmd/start_trade_engine", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_start_trade_engine(
     request: Request, control_panel: ControlPanel = Depends(get_control_panel)
@@ -420,6 +450,28 @@ async def action_datafeeds_remove_all(
 # ----- Monitor Engine -----
 ## Choose the buffer parameter you want
 ## Choose what Stat you want
+
+@router.post("/action/cmd/freeze_monitor_engine", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def action_freeze_monitor_engine(
+        request: Request,
+        control_panel: ControlPanel = Depends(get_control_panel)
+    ) -> None:
+    await control_panel.freeze_monitor_engine()
+
+@router.post("/action/cmd/unfreeze_monitor_engine", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def action_unfreeze_monitor_engine(
+        request: Request,
+        control_panel: ControlPanel = Depends(get_control_panel)
+    ) -> None:
+    await control_panel.unfreeze_monitor_engine()
+
+@router.post("/action/cmd/shutdown_monitor_engine", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def action_shutdown_monitor_engine(
+        request: Request,
+        control_panel: ControlPanel = Depends(get_control_panel)
+    ) -> None:
+    await control_panel.shutdown_monitor_engine()
+
 
 # =============================================================================
 # 

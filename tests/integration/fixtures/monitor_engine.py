@@ -9,7 +9,7 @@ from EC_API.common.tick_buffers_ext import (
     SlidingWindowBuffer,
     Ringbuffer
     )
-from EC_API.common.data_feeds import DataFeed
+from EC_API.common.data_feeds import DataFeed, CppBufferType
 from EC_API.recorders.base import Recorder
 from EC_API.recorders.sqlite_recorder import SQLiteRecorder
 from EC_API.utility.state_mgr import StateMgr
@@ -46,11 +46,12 @@ class MonitorEngine:
         # DataFeed Mechanism
         # recorder for storing mkt data
         # ---- IPC Channel setting ----
-        self.channel: Channel = RedisChannel(channel_cfg_addr)
+        self.channel: Channel = RedisChannel(
+            channel_cfg_addr,
+            service_tag="monitor_engine_streams"
+            )
 
-        self.in_stream = None # take from Data Engine
-        self.out_stream = None # send out to either prometheus or control panel
-        self.recorder: Optional[Recorder] = None
+        self.recorder: Optional[Recorder] = None # at the moment we omit recorders for the sake of simplicity
 
         # ---- Engine property ----
         self._terminate_evt:  asyncio.Event = asyncio.Event()
@@ -75,6 +76,7 @@ class MonitorEngine:
         self.buffer: Callable = SlidingWindowBuffer
         self.datafeed_stat_cfg = StatConfig(**self.usr_df_stat_cfg)
 
+        self.buffer_cfg: dict = dict()
         # ---- Channel and Control----
         self.CTRL_STREAM: str = "CMD:MontiorEngine"
         self.controller: Controller = MonitorEngineController()
@@ -92,27 +94,46 @@ class MonitorEngine:
     def state(self):
         return self._state_mgr.cur
 
-    def add_dataFeed(self): 
+    # ------- Engine functions (Monitor)
+    
+    # ==== Data Feed related tasks =====
+    async def _add_dataFfed(self, feed_name: str):       
         # upon receiving a in_stream, we also activate add datafeed
-        bf = self.buffer(
-            DataExtractionPolicy.ExtractTradeTickCQG,
-            300, # 3 seconds
-            0.01, #tick size threshold in OHLCV
-            self.datafeed_stat_cfg
+
+        # check for names first
+        
+        # create a data feed
+        self.datafeeds[feed_name]  = DataFeed(
+            feed_name, 
+            buffer_type = CppBufferType.SlidingWindowBuffer,
+            buffer_cfg= self.buffer_cfg
             )
-    def remove_datafeed(self):...
+        
+        
+        # spawn an ingestion loop 
+        
+        # spawn a snapshot send loop
+        
+        
+    async def _remove_datafeed(self): ...
+        # kill the snapshot send loop
+        
+        # kill the ingestion loop
+        
+        # kill the data feed object 
     
     def _calculate_and_push_data(self):...
     
-                    
-    # ------- Engine functions (Monitor)
-    
-    # ------- statsnapshot broadcast
+    def _recv_raw_tick_loop(self):...
     def _send_stat_snapshots_loop(self):...
     
     def _add_send_stat_snapshots_task(self, in_stream_name: str)-> None:...
+  
+    
+    # ------- statsnapshot broadcast
     
     # health info
+    
     def _send_engine_health_info_loop(self):...
 
     def _add_send_health_info_task(self):...
@@ -128,6 +149,12 @@ class MonitorEngine:
     # ------- Control
     async def command_response(self, cmd: tuple[Any, ...]) -> None:
         match cmd[0]: # ("CMD:add_datafeed", "mkt_data:trade_tick:WTI")
+        
+            case "CMD:add_datafeed":
+                await self._add_dataFeed(cmd[1])
+            case "CMD:remove_datafeed":
+                await self._remove_datafeed(cmd[1])
+        
             case "CMD:start_engine":
                 await self.request_start()
             case "CMD:stop_engine":
@@ -153,7 +180,9 @@ class MonitorEngine:
         while not self._terminate_evt.is_set():
             try:
                 # Listen to control command and add/remove in_stream
-                cmd = await self.channel.listen(stream_name=self.CTRL_STREAM, data_name="data")
+                cmd = await self.channel.listen(
+                    stream_name=self.CTRL_STREAM, data_name="data"
+                    )
                 if cmd is None:
                     continue
                 
@@ -182,6 +211,10 @@ class MonitorEngine:
     # -------- Engine LifeCycle
     async def _setup(self) -> bool:
         # !!! Run some setup, maybe config management
+        
+        # spawn system health check tasks
+        # spawn service health check tasks
+        
         return True
     
     async def start(self) -> bool:
@@ -252,7 +285,6 @@ class MonitorEngine:
             logger.warning("[Monitor Engine]: %s", e)
             channel_disconnected = False
 
-        #self._state_mgr.transition_to(EngineState.TERMINATED)
         return (stream_cleanup_done and channel_disconnected)
 
     # --- Engine request methods ----
