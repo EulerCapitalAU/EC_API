@@ -1,0 +1,10 @@
+{% set max_rows = 100 %}
+<div class="symbol-scroll">
+  <table class="symbol-table">
+    <tbody>
+      {% for i in range(max_rows) %}
+      <tr><td>{{ trade_symbols[i] if i < trade_symbols|length else "" }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
