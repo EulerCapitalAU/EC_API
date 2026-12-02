@@ -26,14 +26,112 @@ from tests.integration.fixtures.engine_enums import (
 logger = logging.getLogger(__name__)
 
 class Controller(Protocol):
-    ...
-class MonitorEngineController(Controller):
-    def __init__(self):...
-    async def add_out_stream(self):...
-    async def remove_out_stream(self):...
-    async def add_in_stream(self):...
-    async def remove_in_stream(self):...
+    async def add_out_stream(
+            self, out_stream_name: str,
+            callback: Optional[Callable[[Any], None]] = None,
+        ) -> None: ...
 
+    async def remove_out_stream(
+            self, out_stream_name: str,
+            callback: Optional[Callable[[Any], Any]] = None,
+        ) -> Optional[Any]: ...
+    
+    async def add_in_stream(
+            self, in_stream_name: str,
+            callback: Optional[Callable[[Any], None]] = None,
+        ) -> None: ...
+
+    async def remove_in_stream(
+            self,
+            in_stream_name: str,
+            callback: Optional[Callable[[Any], Any]] = None,
+        ) -> Optional[Any]: ...
+
+
+class MonitorEngineController(Controller):
+    def __init__(self, channel: Channel):
+        self._channel = channel
+
+    async def add_out_stream(
+            self, out_stream_name: str,
+            callback: Optional[Callable[[Any], None]] = None
+        ) -> Optional[Any]:
+        # out_stream_name = "mkt_data:WTI"
+        
+        if self._channel.out_streams is None:
+            raise ControllerInputError("Channel's 'out_streams' is not configured.")
+
+        if out_stream_name in self._channel.out_streams:
+            raise ControllerInputError(
+                f"stream_name: {out_stream_name} is already in the channel."
+                )
+        self._channel.out_streams.add(out_stream_name)
+
+        if callback: # often an engine internal function
+            callback(out_stream_name)
+
+    async def remove_out_stream(
+            self, out_stream_name: str,
+            callback: Optional[Callable[[Any], Any]] = None
+        ) -> Optional[Any]:
+
+        if self._channel.out_streams is None:
+            raise ControllerInputError("Channel's 'out_streams' is not configured.")
+        if self._channel.last_ids is None:
+            raise ControllerInputError("Channel's 'last_ids' is not configured.")
+    
+        if out_stream_name not in self._channel.out_streams:
+            raise ControllerInputError(
+                f"stream_name: {out_stream_name} is not in the channel."
+                )
+            
+        self._channel.out_streams.discard(out_stream_name)
+        self._channel.last_ids.pop(out_stream_name, None)   
+
+        if callback:
+            return callback(out_stream_name)
+        else:
+            return None
+   
+    async def add_in_stream(
+        self, in_stream_name: str,
+        callback: Optional[Callable[[Any], None]] = None,
+        ):
+        if self._channel.in_streams is None:
+            raise ControllerInputError("Channel's 'in_streams' is not configured.")
+            
+        if in_stream_name in self._channel.in_streams:
+            raise ControllerInputError(
+                f"stream_name: {in_stream_name} is already in the channel."
+                )
+            
+        self._channel.in_streams.add(in_stream_name)
+
+        if callback:
+            callback(in_stream_name)
+
+
+    async def remove_in_stream(
+        self, in_stream_name,
+        callback: Optional[Callable[[Any], None]] = None,
+        ):
+        if self._channel.in_streams is None:
+            raise ControllerInputError("Channel's 'in_streams' is not configured.")
+        if self._channel.last_ids is None:
+            raise ControllerInputError("Channel's 'last_ids' is not configured.")
+            
+        if in_stream_name not in self._channel.in_streams:
+            raise ControllerInputError(
+                f"stream_name: {in_stream_name} is not in the channel."
+                )
+        self._channel.in_streams.discard(in_stream_name)
+        self._channel.last_ids.pop(in_stream_name, None)   
+            
+        if callback:
+            return callback(in_stream_name)
+        else:
+            return None
+            
 class MonitorEngine:
     """
     create data feed, routinely pull from the buffer, the statistics
@@ -64,7 +162,7 @@ class MonitorEngine:
         self.datafeeds: dict[str, DataFeed] = dict() # {}
         self.tradefeeds: dict[str, str] = dict()
         self.engine_health: dict[str, dict] = dict() # {"TradeEngine": {}}
-        self._tasks: dict = dict()
+        self._tracker_tasks: dict = dict()
         
         self.active_tacked_stream: set = set() # everything is tracked in here, health or data alike
         
@@ -86,7 +184,7 @@ class MonitorEngine:
         
         # ---- Channel and Control----
         self.CTRL_STREAM: str = "CMD:MonitorEngine"
-        self.controller: Controller = MonitorEngineController()
+        self.controller: Controller = MonitorEngineController(self.channel)
         self._control_task: Optional[asyncio.Task] = None
         
         # ---- State Control ----
@@ -107,8 +205,12 @@ class MonitorEngine:
     
     @usr_df_stat_cfg.setter
     def usr_df_stat_cfg(self, value: dict[str, bool]) -> None:
-        if not (isinstance(value,dict) and ...):
+        if not isinstance(value,dict):
             return 
+        
+        if not all([stat in value.keys() for stat in self.accepted_stat_cfg]):
+            return 
+        
         self._usr_df_stat_cfg = value
         self.datafeed_stat_cfg = StatConfig(**self._usr_df_stat_cfg)
 
@@ -132,8 +234,11 @@ class MonitorEngine:
             logger.warning(f"{feed_name} is already being tracked.")
             return 
         
+        await self.controller.add_in_stream(feed_name)
+        self.active_tacked_stream.add(feed_name)
+
         # create a data feed
-        self.datafeeds[feed_name]  = DataFeed(
+        self.datafeeds[feed_name] = DataFeed(
             feed_name, 
             buffer_type = CppBufferType.SlidingWindowBuffer,
             buffer_cfg= self.buffer_cfg
@@ -152,6 +257,9 @@ class MonitorEngine:
         # kill the data feed object 
         del self.datafeeds[feed_name]
         
+        await self.controller.remove_in_stream(feed_name)
+        self.active_tacked_stream.remove(feed_name)
+
     async def _update_df_stat_config(self, cfg: dict[str,bool]) -> bool:
         if not isinstance(cfg, dict):
             return False
@@ -190,8 +298,8 @@ class MonitorEngine:
 
     #---
     
-    def _remove_task(self, in_stream_name: str) -> Optional[asyncio.Task]:
-        task = self._send_order_tasks.pop(in_stream_name, None)
+    def _remove_task(self, stream_name: str) -> Optional[asyncio.Task]:
+        task = self._tracker_tasks.pop(stream_name, None)
         if task is not None:
             task.cancel()
         return task
@@ -328,12 +436,10 @@ class MonitorEngine:
             for stream_name in list(self.channel.in_streams):
                 await self.controller.remove_in_stream(
                     stream_name, callback=self._remove_task,
-                    auto_unsub = False
                     )
             for stream_name in list(self.channel.out_streams):
                 await self.controller.remove_out_stream(
                     stream_name, callback=self._remove_task,
-                    auto_unsub = False
                     )
                 
         except ControllerInputError as e:

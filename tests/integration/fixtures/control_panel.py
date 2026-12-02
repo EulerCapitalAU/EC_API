@@ -218,7 +218,7 @@ class ControlPanel:
             self.CMD_CTRL_monitor_engine
             )
         
-    async def update_buffer_type_monitor_engine(self, buf_type: dict) -> None:
+    async def update_buffer_type_monitor_engine(self, buf_type: str) -> None:
         await self.channel.broadcast(
             ("CMD:update_buffer_type", buf_type),              
             self.CMD_CTRL_monitor_engine
@@ -330,7 +330,7 @@ async def action_enable_tradefeeds_trade_engine(
     ) -> None:
     
     for s in [x.strip().upper() for x in symbols.split(",") if x.strip()]:
-        if s not in control_panel.list_active_datafeeds():
+        if s not in control_panel.list_active_trade_symbols():
             # Add to in-memory database 
             await control_panel.enable_tradefeeds_trade_engine(s)
     return await _trades_partial(request, control_panel)
@@ -342,7 +342,7 @@ async def action_disable_tradefeeds_trade_engine(
     control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
     for s in [x.strip().upper() for x in symbols.split(",") if x.strip()]:
-        if s not in control_panel.list_active_datafeeds():
+        if s not in control_panel.list_active_trade_symbols():
             # Add to in-memory database 
             await control_panel.disable_tradefeeds_trade_engine(s)
     return await _trades_partial(request, control_panel)
@@ -512,7 +512,7 @@ async def action_update_df_stat_cfg_monitor_engine(
 @router.post("/action/cmd/update_buffer_type", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_update_buffer_type_monitor_engine(
         request: Request,
-        buffer_type: str = Form("sliding_window_buffer_bool"),
+        buffer_type: str = Form("SlidingWindowBuffer"),
         control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
     await control_panel.update_buffer_type_monitor_engine(buffer_type)
