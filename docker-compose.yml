@@ -1,6 +1,13 @@
 services:
   redis:
     image: redis:7
+  monitor_engine:  
+    image: ec_api_demo_app:latest
+    build: .
+    command: python -m tests.integration.demo.run_monitor_engine
+    depends_on: [redis]
+    dns: ["1.1.1.1", "8.8.8.8"]
+    dns_opt: ["single-request"]
   data_engine:
     image: ec_api_demo_app:latest
     build: .
@@ -12,13 +19,6 @@ services:
     image: ec_api_demo_app:latest
     build: .
     command: python -m tests.integration.demo.run_trade_engine_cqg
-    depends_on: [redis]
-    dns: ["1.1.1.1", "8.8.8.8"]
-    dns_opt: ["single-request"]
-  monitor_engine:  
-    image: ec_api_demo_app:latest
-    build: .
-    command: python -m tests.integration.demo.run_monitor_engine
     depends_on: [redis]
     dns: ["1.1.1.1", "8.8.8.8"]
     dns_opt: ["single-request"]
