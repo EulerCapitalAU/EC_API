@@ -189,13 +189,13 @@ class ControlPanel:
     # ------ Monitor Engine functions ------       
     async def _add_datafeed_monitor_engine(self, datafeed_name: str) -> None:
         await self.channel.broadcast(
-            ("CMD:add_datafeeds", ""), 
+            ("CMD:add_datafeed", ""), 
             self.CMD_CTRL_monitor_engine
             )
         
     async def _remove_datafeed_monitor_engine(self, datafeed_name: str) -> None:
         await self.channel.broadcast(
-            ("CMD:remove_datafeeds", ""),              
+            ("CMD:remove_datafeed", ""),              
             self.CMD_CTRL_monitor_engine
             )
         
@@ -300,13 +300,13 @@ async def ui_trades(request: Request, control_panel: ControlPanel = Depends(get_
     return await _trades_partial(request, control_panel)
 
 # ----- Trade Engine -----
-@router.port("/action/tradefeeds/enable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+@router.post("/action/tradefeeds/enable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_enable_tradefeeds_trade_engine(
     request: Request, control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
     await control_panel.enable_tradefeeds_trade_engine()
 
-@router.port("/action/tradefeeds/disable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+@router.post("/action/tradefeeds/disable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_disable_tradefeeds_trade_engine(
     request: Request, control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:

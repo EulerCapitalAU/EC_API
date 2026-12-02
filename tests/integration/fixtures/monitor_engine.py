@@ -7,7 +7,7 @@ from EC_API.common.tick_buffers_ext import (
     StatType, StatConfig,
     DataExtractionPolicy,
     SlidingWindowBuffer,
-    Ringbuffer
+    RingBuffer
     )
 from EC_API.common.data_feeds import DataFeed, CppBufferType
 from EC_API.recorders.base import Recorder
@@ -69,7 +69,7 @@ class MonitorEngine:
         # Datafeed setting
         self.usr_df_stat_cfg: dict[str, bool] = {
             "cal_ohlcv": True,
-            "cal_moments": False,
+            "cal_moment": False,
             "cal_vwap": False,
             "cal_median": False
             }
@@ -78,7 +78,7 @@ class MonitorEngine:
 
         self.buffer_cfg: dict = dict()
         # ---- Channel and Control----
-        self.CTRL_STREAM: str = "CMD:MontiorEngine"
+        self.CTRL_STREAM: str = "CMD:MonitorEngine"
         self.controller: Controller = MonitorEngineController()
         self._control_task: Optional[asyncio.Task] = None
         
