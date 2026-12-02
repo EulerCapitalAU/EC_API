@@ -70,9 +70,6 @@ class DataFeed:
         buffer_type: CppBufferType = CppBufferType.SlidingWindowBuffer,
         buffer_cfg: dict[str, Any] = DEFAULT_SW_BUF_CFG
     ):
-        # Configs
-        #self.stat_config: CPPStatConfig = stat_config
-        #self.cpp_stat_config = stat_config
         
         # only one buffer per DataFeed
         if buffer_type is CppBufferType.SlidingWindowBuffer:
@@ -83,12 +80,7 @@ class DataFeed:
         self.symbol: str = symbol
         self.stat_snapshot: dict[str,tuple[Any]] = dict() # update
         
-        #self.tick_buffer: TickBuffer = tick_buffer
-        #self.min_n: int = min_n
-        #self.calculators: dict = calculators
-        #self.buf_stat_method: TickBufferStat = TickBufferStat(
-        #    self.tick_buffer, calculators=self.calculators, min_n=self.min_n
-        #)
+
         # ----
         
     def get_stat_snapshot(self, stat_name: str) -> tuple | None:
