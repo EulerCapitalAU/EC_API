@@ -33,7 +33,7 @@ class ControlPanel:
         await self.channel.connect()
         
     async def stop(self):
-        self.channel.disconnect()
+        await self.channel.disconnect()
 
     # ------ observation ------
     def list_active_datafeeds(self) -> list[str]:
@@ -88,18 +88,31 @@ class ControlPanel:
 
         self.feeds_in_use_data_engine.clear()
     
-    # ------ Trade Engine functions ------
-    async def enable_tradefeeds_trade_engine(self, stream_name: str) -> None: 
+    # ------ Trade Engine functions ------    
+    async def _add_trade_feed_trade_engine(self, stream_name: str) -> None:
         await self.channel.broadcast(
             ("CMD:add_stream", stream_name), 
             self.CMD_CTRL_trade_engine
             )
         
-    async def disable_tradefeeds_trade_engine(self, stream_name:str) -> None: 
+    async def _remove_trade_feed_trade_engine(self, stream_name: str) -> None:
         await self.channel.broadcast(
             ("CMD:remove_stream", stream_name), 
             self.CMD_CTRL_trade_engine
             )
+
+    async def enable_tradefeeds_trade_engine(self, symbol: str) -> None: 
+        stream_name = "trade_subs:orders:"+symbol
+        self.feeds_in_use_trade_engine.add(stream_name)
+        
+        await self._add_trade_feed_trade_engine(stream_name) 
+
+        
+    async def disable_tradefeeds_trade_engine(self, symbol:str) -> None: 
+        stream_name = "trade_subs:orders:"+symbol
+        self.feeds_in_use_trade_engine.remove(stream_name)
+
+        await self._remove_trade_feed_trade_engine(stream_name)
       
     async def send_cancelall_order(self) -> None:
         await self.channel.broadcast(
@@ -199,6 +212,18 @@ class ControlPanel:
             self.CMD_CTRL_monitor_engine
             )
         
+    async def update_df_stat_cfg_monitor_engine(self, cfg: dict) -> None:
+        await self.channel.broadcast(
+            ("CMD:update_df_stat_configs", cfg),              
+            self.CMD_CTRL_monitor_engine
+            )
+        
+    async def update_buffer_type_monitor_engine(self, buf_type: dict) -> None:
+        await self.channel.broadcast(
+            ("CMD:update_buffer_type", buf_type),              
+            self.CMD_CTRL_monitor_engine
+            )
+        
     async def freeze_monitor_engine(self) -> None:
         await self.channel.broadcast(
             ("CMD:freeze_engine", ""), 
@@ -216,8 +241,6 @@ class ControlPanel:
             self.CMD_CTRL_monitor_engine
             )
     
-    async def set_datafeeds_config(self) -> None:...
-            # pass a dict in msgpack to the engine
     # ------ Strategy Engine ------
     async def add_datafeed_in_use(self, symbol: str) -> None: ...
     async def remove_datafeed_in_use(self, symbol: str) -> None: ...
@@ -302,16 +325,35 @@ async def ui_trades(request: Request, control_panel: ControlPanel = Depends(get_
 # ----- Trade Engine -----
 @router.post("/action/tradefeeds/enable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_enable_tradefeeds_trade_engine(
-    request: Request, control_panel: ControlPanel = Depends(get_control_panel)
+    request: Request, symbols: str = Form(""),
+    control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
-    await control_panel.enable_tradefeeds_trade_engine()
+    
+    for s in [x.strip().upper() for x in symbols.split(",") if x.strip()]:
+        if s not in control_panel.list_active_datafeeds():
+            # Add to in-memory database 
+            await control_panel.enable_tradefeeds_trade_engine(s)
+    return await _trades_partial(request, control_panel)
+
 
 @router.post("/action/tradefeeds/disable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_disable_tradefeeds_trade_engine(
-    request: Request, control_panel: ControlPanel = Depends(get_control_panel)
+    request: Request, symbols: str = Form(""),
+    control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
-    await control_panel.disable_tradefeeds_trade_engine()
+    for s in [x.strip().upper() for x in symbols.split(",") if x.strip()]:
+        if s not in control_panel.list_active_datafeeds():
+            # Add to in-memory database 
+            await control_panel.disable_tradefeeds_trade_engine(s)
+    return await _trades_partial(request, control_panel)
 
+@router.post("/action/manual_order_request/submit", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def action_manual_order_submission(
+    request: Request, symbols: str = Form(""),
+    control_panel: ControlPanel = Depends(get_control_panel)
+    ) -> None:
+    ...
+    
 @router.post("/action/cmd/start_trade_engine", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_start_trade_engine(
     request: Request, control_panel: ControlPanel = Depends(get_control_panel)
@@ -450,7 +492,31 @@ async def action_datafeeds_remove_all(
 # ----- Monitor Engine -----
 ## Choose the buffer parameter you want
 ## Choose what Stat you want
+@router.post("/action/cmd/update_df_stat_config", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def action_update_df_stat_cfg_monitor_engine(
+        request: Request,
+        cal_ohlcv_bool: bool = Form(False),
+        cal_moment_bool: bool = Form(False),
+        cal_vwap_bool: bool = Form(False),
+        cal_median_bool: bool = Form(False),
+        control_panel: ControlPanel = Depends(get_control_panel)
+    ) -> None:
 
+    await control_panel.update_df_stat_cfg_monitor_engine({
+        "cal_ohlcv": cal_ohlcv_bool,
+        "cal_moment": cal_moment_bool,
+        "cal_vwap": cal_vwap_bool,
+        "cal_median": cal_median_bool,
+    })
+    
+@router.post("/action/cmd/update_buffer_type", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def action_update_buffer_type_monitor_engine(
+        request: Request,
+        buffer_type: str = Form("sliding_window_buffer_bool"),
+        control_panel: ControlPanel = Depends(get_control_panel)
+    ) -> None:
+    await control_panel.update_buffer_type_monitor_engine(buffer_type)
+    
 @router.post("/action/cmd/freeze_monitor_engine", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_freeze_monitor_engine(
         request: Request,

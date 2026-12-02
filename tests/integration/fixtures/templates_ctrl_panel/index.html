@@ -268,7 +268,7 @@
               hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>&#10005;</button>
           </div>
         </div>
-
+         <!-- Risk related buttons -->         
         <div class="panel">
           <h2>Risk Control</h2>
           <div class="row">
@@ -279,9 +279,9 @@
           </div>
           <div id="flash"></div>
         </div>
-        
+         <!-- Trade Subscription and symbol resolution --> 
         <div class="panel">
-          <h2>Trade Feeds</h2>
+          <h2>Trade Feeds [Order SubScope]</h2>
           <form class="col">
             <input name="symbols" placeholder="e.g. WTI,NATGAS" />
             <div class="row">
@@ -294,6 +294,17 @@
               <button class="btn-danger" type="submit" hx-post="/action/tradefeeds/disable_all"
                 hx-target="#feeds-list"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Disable All</button>
+            </div>
+          </form>
+        </div>
+         <!-- Manual Order requests --> 
+        <div class="panel">
+          <h2> Manual Order Request [Order SubScope]</h2>
+          <form class="col">
+            <input name="symbols" placeholder="e.g. WTI,NATGAS" />
+            
+            <div class="row">
+              <button class="btn-accent" style="margin-left: auto;" type="submit">Submit</button>
             </div>
           </form>
         </div>
@@ -320,8 +331,38 @@
               hx-confirm="Shut down the monitor engine — the process will need a restart."
               hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>&#10005;</button>
           </div>
-        </div>          
-          
+        </div>    
+              
+        <div class="panel">
+          <h2>DataFeed Stat Config</h2>
+          <form class="col" hx-post="/action/cmd/update_df_stat_config" hx-swap="none"
+                hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>
+            <div class="row">
+              <label><input type="checkbox" name="cal_ohlcv_bool" checked /> OHLCV</label>
+              <label><input type="checkbox" name="cal_moment_bool" /> Moments</label>
+              <label><input type="checkbox" name="cal_vwap_bool" /> VWAP</label>
+              <label><input type="checkbox" name="cal_median_bool" /> Median</label>
+            </div>
+            <div class="row">
+              <button class="btn-accent" style="margin-left: auto;" type="submit">Apply</button>
+            </div>
+          </form>
+        </div>
+        
+        <div class="panel">
+          <h2>DataFeed Buffer Type</h2>
+          <form class="col" hx-post="/action/cmd/update_buffer_type" hx-swap="none"
+                hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>
+            <div class="row">
+              <label><input type="radio" name="buffer_type" value="SlidingWindowBuffer" checked /> SlidingWindowBuffer</label>
+              <label><input type="radio" name="buffer_type" value="RingBuffer" /> RingBuffer</label>
+            </div>
+            <div class="row">
+              <button class="btn-accent" style="margin-left: auto;" type="submit">Apply</button>
+            </div>
+          </form>
+        </div>
+        
       </section>
     </main>
 
@@ -336,7 +377,7 @@
 
       <section id="symbols-trade" class="page">
         <div class="panel">
-          <h2 class="muted">Enabled Symbols</h2>
+          <h2>Enabled Symbols</h2>
           <div id="feeds-list" hx-get="/ui/trades" hx-trigger="load"
             hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'></div>
         </div>
@@ -344,7 +385,7 @@
 
       <section id="symbols-monitor" class="page">
         <div class="panel">
-          <h2 class="muted">Active Feeds</h2>
+          <h2>Active Feeds</h2>
         </div>
       </section>
     </aside>

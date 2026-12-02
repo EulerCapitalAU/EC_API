@@ -66,17 +66,24 @@ class MonitorEngine:
         self.engine_health: dict[str, dict] = dict() # {"TradeEngine": {}}
         self._tasks: dict = dict()
         
+        self.active_tacked_stream: set = set() # everything is tracked in here, health or data alike
+        
         # Datafeed setting
-        self.usr_df_stat_cfg: dict[str, bool] = {
+        self._usr_df_stat_cfg: dict[str, bool] = {
             "cal_ohlcv": True,
             "cal_moment": False,
             "cal_vwap": False,
             "cal_median": False
             }
-        self.buffer: Callable = SlidingWindowBuffer
+        self._buffer: Callable = SlidingWindowBuffer
         self.datafeed_stat_cfg = StatConfig(**self.usr_df_stat_cfg)
 
+        self.accepted_stat_cfg = [
+            "cal_ohlcv", "cal_moment", "cal_vwap", "cal_median"
+            ]
+        
         self.buffer_cfg: dict = dict()
+        
         # ---- Channel and Control----
         self.CTRL_STREAM: str = "CMD:MonitorEngine"
         self.controller: Controller = MonitorEngineController()
@@ -93,14 +100,37 @@ class MonitorEngine:
     @property
     def state(self):
         return self._state_mgr.cur
+    
+    @property
+    def usr_df_stat_cfg(self) -> dict[str, bool]:
+        return self._usr_df_stat_cfg
+    
+    @usr_df_stat_cfg.setter
+    def usr_df_stat_cfg(self, value: dict[str, bool]) -> None:
+        if not (isinstance(value,dict) and ...):
+            return 
+        self._usr_df_stat_cfg = value
+        self.datafeed_stat_cfg = StatConfig(**self._usr_df_stat_cfg)
 
+    @property
+    def buffer(self) -> Callable:
+        return self._buffer
+    
+    @buffer.setter
+    def buffer(self, value: Callable) -> None:
+        if value not in (SlidingWindowBuffer, RingBuffer):
+            return 
+        self._buffer = value
     # ------- Engine functions (Monitor)
     
     # ==== Data Feed related tasks =====
-    async def _add_dataFfed(self, feed_name: str):       
+    async def _add_datafeed(self, feed_name: str) -> None:       
         # upon receiving a in_stream, we also activate add datafeed
 
         # check for names first
+        if feed_name in self.active_tacked_stream:
+            logger.warning(f"{feed_name} is already being tracked.")
+            return 
         
         # create a data feed
         self.datafeeds[feed_name]  = DataFeed(
@@ -109,22 +139,42 @@ class MonitorEngine:
             buffer_cfg= self.buffer_cfg
             )
         
-        
         # spawn an ingestion loop 
         
         # spawn a snapshot send loop
         
         
-    async def _remove_datafeed(self): ...
+    async def _remove_datafeed(self, feed_name: str) -> None:
         # kill the snapshot send loop
         
         # kill the ingestion loop
         
         # kill the data feed object 
+        del self.datafeeds[feed_name]
+        
+    async def _update_df_stat_config(self, cfg: dict[str,bool]) -> bool:
+        if not isinstance(cfg, dict):
+            return False
+        if not all([stat in cfg.keys() for stat in self.accepted_stat_cfg]):
+            return False
+        
+        self.usr_df_stat_cfg = cfg
+        return True
+        
+    async def _update_buffer_type(self, buf_cfg: CppBufferType) -> bool:
+        if not isinstance(buf_cfg, CppBufferType):
+            return False
+        
+        if buf_cfg == CppBufferType.RingBuffer:
+            self.buffer = RingBuffer
+        else:
+            self.buffer = SlidingWindowBuffer
+        return True
     
     def _calculate_and_push_data(self):...
     
     def _recv_raw_tick_loop(self):...
+    
     def _send_stat_snapshots_loop(self):...
     
     def _add_send_stat_snapshots_task(self, in_stream_name: str)-> None:...
@@ -148,12 +198,28 @@ class MonitorEngine:
 
     # ------- Control
     async def command_response(self, cmd: tuple[Any, ...]) -> None:
-        match cmd[0]: # ("CMD:add_datafeed", "mkt_data:trade_tick:WTI")
-        
-            case "CMD:add_datafeed":
-                await self._add_dataFeed(cmd[1])
+        match cmd[0]: 
+            case "CMD:add_datafeed": # ("CMD:add_datafeed", "mkt_data:trade_tick:WTI")
+                await self._add_datafeed(cmd[1])
+                logger.info(f"[Monitor Engine] DataFeed Added: {cmd[1]}")
+
             case "CMD:remove_datafeed":
                 await self._remove_datafeed(cmd[1])
+                logger.info(f"[Monitor Engine] DataFeed Removed: {cmd[1]}")
+
+            case "CMD:update_df_stat_configs": # ("CMD:update_df_stat_configs", "")
+                await self._update_df_stat_config(cmd[1])
+                logger.info(f"[Monitor Engine] Stat Configs updated: {cmd[1]}")
+
+            case "CMD:update_buffer_type": # val = "SlidingWindowBuffer" or "RingBugger"
+                if cmd[1] == "SlidingWindowBuffer":
+                    buf = CppBufferType.SlidingWindowBuffer
+                elif cmd[1] == "RingBuffer":
+                    buf = CppBufferType.RingBuffer
+                else:
+                    return
+                await self._update_buffer_type(buf)
+                logger.info(f"[Monitor Engine] Buffer Type updated: {cmd[1]}")
         
             case "CMD:start_engine":
                 await self.request_start()
@@ -172,6 +238,10 @@ class MonitorEngine:
     async def _control_loop(self):
         # Take commands in the form of # ("CMD:add_stream", "mkt_data:WTI")
         # all data come from channel in_stream "CMD:MonitorEngineCQG"
+        # (1) add datafeed
+        # (2) remove datafeed
+        # (3) update df stat configs
+        # (4) update_buffer_type
         # (5) CMD:start_engine, ""
         # (6) CMD:stop_engine, ""
         # (7) CMD:freeze_engine, ""

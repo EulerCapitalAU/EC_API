@@ -103,11 +103,11 @@ class TradeEngineController(Controller):
                 )
 
         # Format Check
-        if len(in_stream_name.split(":")) !=2:
+        if len(in_stream_name.split(":")) !=3:
             raise ControllerInputError("Incorrect format for stream_name input.")
             
-        sub_scope = in_stream_name.split(":")[0] 
-        symbol_name = in_stream_name.split(":")[1]
+        sub_scope = in_stream_name.split(":")[-2] 
+        symbol_name = in_stream_name.split(":")[-1]
         
         if not self.SCOPE_MAP.get(sub_scope):
             raise ControllerInputError(f"{sub_scope} is an invalid sub_scope.")
@@ -144,11 +144,11 @@ class TradeEngineController(Controller):
                 )
             
         # Format Check
-        if len(in_stream_name.split(":")) !=2:
+        if len(in_stream_name.split(":")) !=3:
             raise ControllerInputError("Incorrect format for stream_name input.")
             
-        sub_scope = in_stream_name.split(":")[0] 
-        symbol_name = in_stream_name.split(":")[1]
+        sub_scope = in_stream_name.split(":")[-2] 
+        symbol_name = in_stream_name.split(":")[-1]
 
         # Check if it can be legally removed.
         # !!! Add TTL lock on the strategy side, periodically renew it
@@ -420,7 +420,7 @@ class TradeEngineCQG:
                 await self.command_response(cmd)
                 
             except ControllerInputError as e:
-                logger.error("[Trade Engine] Control_loop error: %s", e)
+                logger.error("[Trade Engine] Control Loop error: %s", e)
             except(ChannelMissingSettingError, ChannelListenError) as e:
                 logger.error("[Trade Engine] %s", e)
             
