@@ -9,7 +9,9 @@ from EC_API.common.tick_buffers_ext import (
     SlidingWindowBuffer,
     RingBuffer
     )
-from EC_API.common.data_feeds import DataFeed, CppBufferType
+from EC_API.common.data_feeds import (
+    DataFeed, CppBufferType, DATA_EXT_POLICY_MAP
+    )
 from EC_API.recorders.base import Recorder
 from EC_API.recorders.sqlite_recorder import SQLiteRecorder
 from EC_API.utility.state_mgr import StateMgr
@@ -166,13 +168,15 @@ class MonitorEngine:
         
         self.active_tacked_stream: set = set() # everything is tracked in here, health or data alike
         
-        # Datafeed setting
+        # ---- Datafeed setting ----
         self._usr_df_stat_cfg: dict[str, bool] = {
             "cal_ohlcv": True,
             "cal_moment": False,
             "cal_vwap": False,
             "cal_median": False
             }
+        
+        self.buf_type = CppBufferType.SlidingWindowBuffer
         self._buffer: Callable = SlidingWindowBuffer
         self.datafeed_stat_cfg = StatConfig(**self.usr_df_stat_cfg)
 
@@ -180,7 +184,11 @@ class MonitorEngine:
             "cal_ohlcv", "cal_moment", "cal_vwap", "cal_median"
             ]
         
-        self.buffer_cfg: dict = dict()
+        self.buffer_cfg: dict = {
+            "policy" : DATA_EXT_POLICY_MAP["extract_trade_tick_cqg"],
+            "window": 10.0,
+            "stat_config": self.datafeed_stat_cfg
+            }
         
         # ---- Channel and Control----
         self.CTRL_STREAM: str = "CMD:MonitorEngine"
@@ -223,8 +231,8 @@ class MonitorEngine:
         if value not in (SlidingWindowBuffer, RingBuffer):
             return 
         self._buffer = value
+        
     # ------- Engine functions (Monitor)
-    
     # ==== Data Feed related tasks =====
     async def _add_datafeed(self, feed_name: str) -> None:       
         # upon receiving a in_stream, we also activate add datafeed
@@ -241,7 +249,7 @@ class MonitorEngine:
         self.datafeeds[feed_name] = DataFeed(
             feed_name, 
             buffer_type = CppBufferType.SlidingWindowBuffer,
-            buffer_cfg= self.buffer_cfg
+            buffer_cfg = self.buffer_cfg
             )
         
         # spawn an ingestion loop 
@@ -250,6 +258,10 @@ class MonitorEngine:
         
         
     async def _remove_datafeed(self, feed_name: str) -> None:
+        if feed_name not in self.active_tacked_stream:
+            logger.warning(f"{feed_name} is not being tracked.")
+            return 
+
         # kill the snapshot send loop
         
         # kill the ingestion loop
@@ -269,14 +281,11 @@ class MonitorEngine:
         self.usr_df_stat_cfg = cfg
         return True
         
-    async def _update_buffer_type(self, buf_cfg: CppBufferType) -> bool:
-        if not isinstance(buf_cfg, CppBufferType):
-            return False
-        
-        if buf_cfg == CppBufferType.RingBuffer:
+    async def _update_buffer_type(self) -> bool:        
+        if self.buf_type == CppBufferType.RingBuffer:
             self.buffer = RingBuffer
         else:
-            self.buffer = SlidingWindowBuffer
+            self.buf_type = SlidingWindowBuffer
         return True
     
     def _calculate_and_push_data(self):...
@@ -321,12 +330,12 @@ class MonitorEngine:
 
             case "CMD:update_buffer_type": # val = "SlidingWindowBuffer" or "RingBugger"
                 if cmd[1] == "SlidingWindowBuffer":
-                    buf = CppBufferType.SlidingWindowBuffer
+                    self.buf_type = CppBufferType.SlidingWindowBuffer
                 elif cmd[1] == "RingBuffer":
-                    buf = CppBufferType.RingBuffer
+                    self.buf_type = CppBufferType.RingBuffer
                 else:
                     return
-                await self._update_buffer_type(buf)
+                await self._update_buffer_type()
                 logger.info(f"[Monitor Engine] Buffer Type updated: {cmd[1]}")
         
             case "CMD:start_engine":
@@ -525,3 +534,4 @@ class MonitorEngine:
             if is_shutdown:
                 self._state_mgr.transition_to(EngineState.TERMINATED)
 
+if __name__ == "__main__":...
