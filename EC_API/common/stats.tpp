@@ -7,8 +7,6 @@ OHLCVStat<ContainerT>::OHLCVStat(ContainerT& container):
         
 template <typename ContainerT>
 void OHLCVStat<ContainerT>::update(const TradeTick& t) {
-    //if (t.price >= ohlcv_snapshot.high) {ohlcv_snapshot.high = t.price;}
-    //if (t.price <= ohlcv_snapshot.low) {ohlcv_snapshot.low = t.price;}
     while (!max_dq_.empty() && max_dq_.back().price <= t.price) {
             max_dq_.pop_back();
         };   
@@ -46,14 +44,6 @@ void OHLCVStat<ContainerT>::evict(const TradeTick& t) {
     
     if (!max_dq_.empty()) ohlcv_snapshot.high = max_dq_.front().price;
     if (!min_dq_.empty()) ohlcv_snapshot.low  = min_dq_.front().price;    
-/*if (std::abs(t.price - ohlcv_snapshot.high) <= 0.5*tick_size_) { 
-        auto it = std::max_element(container_->begin(), container_->end(), [](const TradeTick& a, const TradeTick& b) {return a.price < b.price;}); 
-        ohlcv_snapshot.high = it->price;
-        }
-    if (std::abs(t.price - ohlcv_snapshot.low) <= 0.5*tick_size_) {
-        auto it = std::min_element(container_->begin(), container_->end(),[](const TradeTick& a, const TradeTick& b) {return a.price < b.price;});
-        ohlcv_snapshot.low = it->price;
-        }*/
 
 }
 

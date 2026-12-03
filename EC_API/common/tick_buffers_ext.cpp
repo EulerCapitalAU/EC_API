@@ -29,17 +29,21 @@ PYBIND11_MODULE(tick_buffers_ext, m) {
     py::class_<SlidingWindowBuffer>(m, "SlidingWindowBuffer")
         .def(py::init<DataExtractionPolicy, double, StatConfig>(),
              py::arg("policy"),
-             py::arg("window"),
-             py::arg("stat_config") = StatConfig{}) 
+             py::arg("window"), //float, in micro second
+             py::arg("stat_config") = StatConfig{}
+             ) 
         .def("on_tick", &SlidingWindowBuffer::on_tick)
         .def("get_stat_snapshot", &SlidingWindowBuffer::get_stat_snapshot)
         .def("get_stat_snapshot_batch", &SlidingWindowBuffer::get_stat_snapshot_batch);
         
     py::class_<RingBuffer>(m, "RingBuffer")
-        .def(py::init<DataExtractionPolicy, int>(),
+        .def(py::init<DataExtractionPolicy, int, StatConfig>(),
              py::arg("policy"),
-             py::arg("buffer_size")
+             py::arg("window"), //int, in slot size, capacity
+             py::arg("stat_config") = StatConfig{}
              )
-            
-        .def("on_tick", &RingBuffer::on_tick);
+        .def("on_tick", &RingBuffer::on_tick)
+        .def("get_stat_snapshot", &RingBuffer::get_stat_snapshot)
+        .def("get_stat_snapshot_batch", &RingBuffer::get_stat_snapshot_batch);
+;
 }

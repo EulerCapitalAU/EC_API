@@ -61,18 +61,23 @@ private:
     // Buffer Setups
     DataExtractionPolicy policy_;
     int rtmd_idx;
-    const int capacity_;
+    const int window_;
     std::array<TradeTick, MaxRingBufferSize> tick_container_;  // fixed size, no heap management needed
     int head_ = 0; //head index: last index 
     int tail_ = 0; //tail index: current index
     int size_ = 0; //total size
     
     // Stats
-    StatConfig stat_config; 
-    std::vector<StatBase*> stats_;
+    StatConfig stat_config_; 
+    std::array<StatBase*, static_cast<int>(StatType::COUNT_)> stats_; // StatBase Child objects all stat, for easy lookup
+    std::vector<std::unique_ptr<StatBase>> active_stats_; // Active Stats only, for the update loop
 
 public:
-    RingBuffer(DataExtractionPolicy policy, int capacity);
+    RingBuffer(
+        DataExtractionPolicy policy, 
+        int window,
+        StatConfig stat_config = {}
+    );
 
     /* Disable Move and Copy*/    
     RingBuffer(const RingBuffer&)              = delete;

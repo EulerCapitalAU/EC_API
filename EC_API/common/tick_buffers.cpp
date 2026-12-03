@@ -47,11 +47,17 @@ TradeTick& SlidingWindowBuffer::latest() {return tick_container_.back();}
 void SlidingWindowBuffer::compute_and_update(const TradeTick& tick) {//accumulator calcultator
     // Evict stat data given old ticks in the scratch buffer
     while (!scratch_tick_container_.empty()) {
-        auto ev = scratch_tick_container_.back();
+        /*auto ev = scratch_tick_container_.back();
         scratch_tick_container_.pop_back();
         for (auto& sts : active_stats_) { // evict for all stat objects
             sts->evict(ev);
+        }*/
+        for (const auto& ev : scratch_tick_container_) {
+            for (auto& sts : active_stats_) {
+                sts->evict(ev);}
         }
+        
+        scratch_tick_container_.clear();
     }         
     for (auto& sts : active_stats_) {// update for all stat objects
         sts->update(tick);
@@ -109,10 +115,23 @@ py::object SlidingWindowBuffer::get_stat_snapshot_batch() const {
 }  
     
 //* -------------------- RingBuffer -------------------- */
-RingBuffer::RingBuffer(DataExtractionPolicy policy, int capacity):
+RingBuffer::RingBuffer(
+    DataExtractionPolicy policy, 
+    int window,     
+    StatConfig stat_config
+    ):
+    
     policy_{policy},
     rtmd_idx{get_parsed_rtmd_index_from_policy(policy)},
-    capacity_{capacity} {
+    window_{window}, 
+    stat_config_{stat_config},
+    stats_{} {
+        init_stats(  
+            stat_config_, 
+            tick_container_,
+            stats_, 
+            active_stats_
+            );
     }
     
 /*Properties method*/ 
@@ -124,7 +143,7 @@ bool RingBuffer::isEmpty() {
 }
 
 bool RingBuffer::isFull() {
-    if (size_==capacity_) {return true;}
+    if (size_==window_) {return true;}
     return false;
 }
 
@@ -135,7 +154,7 @@ void RingBuffer::reset() {
 
 TradeTick& RingBuffer::latest() {
     if (isEmpty()){return default_tick;}
-        return tick_container_[(tail_ - 1 + capacity_) % capacity_];
+        return tick_container_[(tail_ - 1 + window_) % window_];
 }
 
 /*Statistical Computation Methods*/
@@ -144,12 +163,12 @@ void RingBuffer::compute_and_update(const TradeTick& tick) {}
 /*Tick Advancement Methods*/
 void RingBuffer::add_tick(const TradeTick& tick) {
     tick_container_[tail_] = tick;
-    tail_ = (tail_ + 1) & (capacity_ - 1);
+    tail_ = (tail_ + 1) & (window_ - 1);
 
     if (!isFull()){
         size_+=1;
     }
-//bitmask (tail_ = (tail_ + 1) & (capacity_ - 1)), capcity has to be divided by 2
+//bitmask (tail_ = (tail_ + 1) & (window_ - 1)), capcity has to be divided by 2
 }
 
 void RingBuffer::evict_tick(const double threshold) {}
