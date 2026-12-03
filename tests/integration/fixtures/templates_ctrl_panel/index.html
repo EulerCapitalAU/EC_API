@@ -76,6 +76,8 @@
       display: flex; flex-direction: column; gap: 4px;
     }
     .control-col {
+      overflow-y: auto;
+      min-height: 0;
       border-right: 1px solid var(--border); padding: 10px;
       display: flex; flex-direction: column; gap: var(--gap);
     }
@@ -223,13 +225,13 @@
             <input name="symbols" placeholder="e.g. WTI,NATGAS" />
             <div class="row">
               <button class="btn-accent" type="submit" hx-post="/action/datafeeds/add"
-                hx-target="#feeds-list"
+                hx-target="#feeds-list-data"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Add</button>
               <button class="btn-accent" type="submit" hx-post="/action/datafeeds/remove"
-                hx-target="#feeds-list"
+                hx-target="#feeds-list-data"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Remove</button>
               <button class="btn-danger" type="submit" hx-post="/action/datafeeds/remove_all"
-                hx-target="#feeds-list"
+                hx-target="#feeds-list-data"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Remove All</button>
             </div>
           </form>
@@ -286,13 +288,13 @@
             <input name="symbols" placeholder="e.g. WTI,NATGAS" />
             <div class="row">
               <button class="btn-accent" type="submit" hx-post="/action/tradefeeds/enable"
-                hx-target="#feeds-list"
+                hx-target="#feeds-list-trade"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Enable</button>
               <button class="btn-accent" type="submit" hx-post="/action/tradefeeds/disable"
-                hx-target="#feeds-list"
+                hx-target="#feeds-list-trade"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Disable</button>
               <button class="btn-danger" type="submit" hx-post="/action/tradefeeds/disable_all"
-                hx-target="#feeds-list"
+                hx-target="#feeds-list-trade"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Disable All</button>
             </div>
           </form>
@@ -300,12 +302,65 @@
          <!-- Manual Order requests --> 
         <div class="panel">
           <h2> Manual Order Request [Order SubScope]</h2>
-          <form class="col">
-            <input name="symbols" placeholder="e.g. WTI,NATGAS" />
+            <form class="col" id="manual-order-form" hx-post="/action/manual_order_request/submit" hx-target="#status-bar-msg">
+              <select name="order_request_type">
+                <option value="new_order">New Order</option>
+                <option value="modify_order">Modify Order</option>
+                <option value="cancel_order">Cancel Order</option>
+                <option value="activate_order">Activate Order</option>
+              </select>
             
-            <div class="row">
+              <input name="symbol_name" placeholder="Symbol" data-show-for="new_order" />
+              <select name="order_id"  placeholder="Order ID"
+                  data-show-for="modify_order,cancel_order,activate_order">
+                <!-- populate via hx-get="/ui/active_orders" -->
+              </select>
+            
+              <div class="row" data-show-for="new_order">
+                <select name="side"><option>BUY</option><option>SELL</option></select>
+                <input name="qty" type="number" min="1" step="1" placeholder="Qty" />
+                <select name="order_type">
+                  <option value="MKT">Market</option>
+                  <option value="LMT">Limit</option>
+                  <option value="STP">Stop</option>
+                  <option value="STL">Stop-Limit</option>
+                  <option value="CROSS">Cross</option>
+                </select>
+                
+                <select name="duration">
+                  <option value="DAY">Day</option>
+                  <option value="GTC">Good-Till-Cancel</option>
+                  <option value="GTD">Good-Till-Date</option>
+                  <option value="FOK">Fill-Or-Kill</option>
+                  <option value="GTT">Good-Till-Time</option>
+                  <option value="FAK">Fill-And-Kill</option>
+                  <option value="ATO">At-The-Open</option>
+                  <option value="ATC">At-The-Close</option>
+                  <option value="GFA">Good-For-Auction</option>
+                </select>
+                
+                <select name="exec_instructions">
+                  <option value="NONE">None</option>
+                  <option value="AON">All-Or-None</option>
+                  <option value="ICEBERG">Iceberg</option>
+                  <option value="TRAIL">Trailing</option>
+                  <option value="POSTONLY">Post-Only</option>
+                  <option value="FUNARI">Funari</option>
+                  <option value="MIT">Market-If-Touched</option>
+                  <option value="MLM">Market-Limit</option>
+                  <option value="MTL">Market-To-Limit</option>
+                  <option value="AUCTION">Auction</option>
+                  <option value="ATANYPRICE">At-Any-Price</option>
+                  <option value="LMT_PRARGD">Limit-Pre-Arranged</option>
+                  <option value="ICO">ICO</option>
+                </select>
+              </div>
+              <input name="limit_price" type="number" placeholder="Limit Price" data-show-for="new_order,modify_order" data-show-for-order-type="LMT,STL" />
+              <input name="stop_price" type="number" placeholder="Stop Price" data-show-for="new_order,modify_order" data-show-for-order-type="STP,STL" />
+            
               <button class="btn-accent" style="margin-left: auto;" type="submit">Submit</button>
-            </div>
+            </form>
+            
           </form>
         </div>
 
@@ -315,7 +370,7 @@
         
           <h2>Engine Control</h2>
           <div class="row transport">
-            <div class="av-toggle" data-state="pause" id="freeze-data">
+            <div class="av-toggle" data-state="pause" id="freeze-monitor">
               <button class="btn-accent btn-circle av-pause" title="Pause"
                 hx-post="/action/cmd/freeze_monitor_engine" hx-swap="none"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
@@ -357,6 +412,12 @@
               <label><input type="radio" name="buffer_type" value="SlidingWindowBuffer" checked /> SlidingWindowBuffer</label>
               <label><input type="radio" name="buffer_type" value="RingBuffer" /> RingBuffer</label>
             </div>
+                <div class="row">
+              <label>window (micro sec) / capacity
+                <input type="number" name="buf_size" value="10.0" step="any" min="0" />
+              </label>
+            </div>
+            <div class="row">
             <div class="row">
               <button class="btn-accent" style="margin-left: auto;" type="submit">Apply</button>
             </div>
@@ -370,7 +431,7 @@
       <section id="symbols-data" class="page">
         <div class="panel">
           <h2>Active Symbols</h2>
-          <div id="feeds-list" hx-get="/ui/feeds" hx-trigger="load"
+          <div id="feeds-list-data" hx-get="/ui/feeds" hx-trigger="load"
             hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'></div>
         </div>
       </section>
@@ -378,7 +439,7 @@
       <section id="symbols-trade" class="page">
         <div class="panel">
           <h2>Enabled Symbols</h2>
-          <div id="feeds-list" hx-get="/ui/trades" hx-trigger="load"
+          <div id="feeds-list-trade" hx-get="/ui/trades" hx-trigger="load"
             hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'></div>
         </div>
       </section>
@@ -413,4 +474,26 @@
     </aside>
   </div>
 </body>
+
+<script>
+(function () {
+  const form = document.getElementById('manual-order-form');
+  const reqType = form.querySelector('[name="order_request_type"]');
+  const orderType = form.querySelector('[name="order_type"]');
+
+  function refresh() {
+    form.querySelectorAll('[data-show-for]').forEach(el => {
+      let visible = el.dataset.showFor.split(',').includes(reqType.value);
+      if (visible && el.dataset.showForOrderType && orderType) {
+        visible = el.dataset.showForOrderType.split(',').includes(orderType.value);
+      }
+      el.hidden = !visible;
+      el.querySelectorAll('input, select').forEach(f => f.disabled = !visible);
+    });
+  }
+  reqType.addEventListener('change', refresh);
+  form.addEventListener('change', e => { if (e.target.name === 'order_type') refresh(); });
+  refresh();
+})();
+</script>
 </html>

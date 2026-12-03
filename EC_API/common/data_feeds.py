@@ -36,7 +36,6 @@ STAT_TYPE_MAP = {
 DEFAULT_SW_BUF_CFG: dict[str, Any] = {
     "policy" : DATA_EXT_POLICY_MAP["extract_trade_tick_cqg"],
     "window": 10.0,
-    "tick_size": 0,
     "stat_config": CPPStatConfig(
         cal_ohlcv = True,
         cal_moment = False,
@@ -47,6 +46,7 @@ DEFAULT_SW_BUF_CFG: dict[str, Any] = {
 
 DEFAULT_R_BUF_CFG: dict[str, Any] = {
     "policy" : DATA_EXT_POLICY_MAP["extract_trade_tick_cqg"],
+    "window": 1000,
     "stat_config": CPPStatConfig(
         cal_ohlcv = True,
         cal_moment = False,
@@ -87,7 +87,9 @@ class DataFeed:
             self.cpp_buffer: TickBuffer = SlidingWindowBuffer(**buffer_cfg) 
         elif buffer_type is CppBufferType.RingBuffer:
             self.cpp_buffer: TickBuffer = RingBuffer(**buffer_cfg) 
-
+        else:
+            raise Exception("Failed to initialise DataFeed: Invalid buf_type.")
+            
         self.symbol: str = symbol
         self.stat_snapshot: dict[str,tuple[Any]] = dict() # update
         

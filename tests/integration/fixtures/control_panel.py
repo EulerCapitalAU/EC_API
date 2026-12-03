@@ -218,9 +218,9 @@ class ControlPanel:
             self.CMD_CTRL_monitor_engine
             )
         
-    async def update_buffer_type_monitor_engine(self, buf_type: str) -> None:
+    async def update_buffer_type_monitor_engine(self, buf_type: str, buf_size) -> None:
         await self.channel.broadcast(
-            ("CMD:update_buffer_type", buf_type),              
+            ("CMD:update_buffer_type", (buf_type, buf_size)),              
             self.CMD_CTRL_monitor_engine
             )
         
@@ -489,6 +489,11 @@ async def action_datafeeds_remove_all(
     
     return await _feeds_partial(request, control_panel)
 
+
+@router.get("/ui/select_feed", response_class=HTMLResponse)
+async def select_feed(request: Request, symbol: str, control_panel=Depends(get_control_panel)):
+    return templates.TemplateResponse(request, "partials/live_feed.html", {"symbol": symbol})
+
 # ----- Monitor Engine -----
 ## Choose the buffer parameter you want
 ## Choose what Stat you want
@@ -513,9 +518,14 @@ async def action_update_df_stat_cfg_monitor_engine(
 async def action_update_buffer_type_monitor_engine(
         request: Request,
         buffer_type: str = Form("SlidingWindowBuffer"),
+        buf_size: str = Form("10.0"),
         control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
-    await control_panel.update_buffer_type_monitor_engine(buffer_type)
+    try:
+        size: float | int = int(buf_size) if buffer_type == "RingBuffer" else float(buf_size)
+    except ValueError:
+        return
+    await control_panel.update_buffer_type_monitor_engine(buffer_type, size)
     
 @router.post("/action/cmd/freeze_monitor_engine", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_freeze_monitor_engine(
