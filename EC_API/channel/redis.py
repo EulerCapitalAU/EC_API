@@ -47,6 +47,7 @@ class RedisChannel(Channel):
         if path:
             self.load(path)
 
+    # --- I/O ----
     def load(self, path: str) -> None:
         with toml_loader_error_handler(ConfigInputError, ConfigFormatError):
             with open(path, mode="rb") as f:
@@ -67,6 +68,45 @@ class RedisChannel(Channel):
                 
                 self.last_ids = {name: '0' for name in self.in_streams}
 
+    async def add_in_stream(self, stream_name: str) -> None:
+        if self.in_streams is None or self.last_ids is None:
+            raise ChannelMissingSettingError("Channel streams are not configured.")
+        if stream_name in self.in_streams:
+            raise ChannelSubscriptionError(f"stream_name: {stream_name} is already in the channel.")
+    
+        self.in_streams.add(stream_name)
+        if self.r is not None:
+            last = await self.r.xrevrange(stream_name, count=1)
+            self.last_ids[stream_name] = last[0][0] if last else '0'
+        else:
+            self.last_ids[stream_name] = '0'
+    
+    async def remove_in_stream(self, stream_name: str) -> None:
+        if self.in_streams is None or self.last_ids is None:
+            raise ChannelMissingSettingError("Channel streams are not configured.")
+        if stream_name not in self.in_streams:
+            raise ChannelSubscriptionError(f"stream_name: {stream_name} is not in the channel.")
+    
+        self.in_streams.discard(stream_name)
+        self.last_ids.pop(stream_name, None)
+    
+    async def add_out_stream(self, stream_name: str) -> None:
+        if self.out_streams is None:
+            raise ChannelMissingSettingError("Channel streams are not configured.")
+        if stream_name in self.out_streams:
+            raise ChannelSubscriptionError(f"stream_name: {stream_name} is already in the channel.")
+        self.out_streams.add(stream_name)
+    
+    async def remove_out_stream(self, stream_name: str) -> None:
+        if self.out_streams is None:
+            raise ChannelMissingSettingError("Channel streams are not configured.")
+        if stream_name not in self.out_streams:
+            raise ChannelSubscriptionError(f"stream_name: {stream_name} is not in the channel.")
+        self.out_streams.discard(stream_name)
+        if self.last_ids is not None:
+            self.last_ids.pop(stream_name, None)
+            
+    # ---- Connection
     async def connect(self):
         if not self.host_name:
             raise ChannelMissingSettingError("Missing URL to start a redis server.")
