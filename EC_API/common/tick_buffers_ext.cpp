@@ -27,10 +27,9 @@ PYBIND11_MODULE(tick_buffers_ext, m) {
              py::arg("cal_median") = false);
            
     py::class_<SlidingWindowBuffer>(m, "SlidingWindowBuffer")
-        .def(py::init<DataExtractionPolicy, double, double, StatConfig>(),
+        .def(py::init<DataExtractionPolicy, double, StatConfig>(),
              py::arg("policy"),
              py::arg("window"),
-             py::arg("tick_size"),
              py::arg("stat_config") = StatConfig{}) 
         .def("on_tick", &SlidingWindowBuffer::on_tick)
         .def("get_stat_snapshot", &SlidingWindowBuffer::get_stat_snapshot)

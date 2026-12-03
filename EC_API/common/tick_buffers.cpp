@@ -18,7 +18,6 @@ static TradeTick default_tick{0,0,0,};
 SlidingWindowBuffer::SlidingWindowBuffer(
     DataExtractionPolicy policy, 
     double window, 
-    double tick_size, 
     StatConfig stat_config
     ): 
     
@@ -31,8 +30,7 @@ SlidingWindowBuffer::SlidingWindowBuffer(
             stat_config_, 
             tick_container_,
             stats_, 
-            active_stats_,
-            tick_size
+            active_stats_
             );
     }
    

@@ -45,9 +45,20 @@ DEFAULT_SW_BUF_CFG: dict[str, Any] = {
         )
     }
 
+DEFAULT_R_BUF_CFG: dict[str, Any] = {
+    "policy" : DATA_EXT_POLICY_MAP["extract_trade_tick_cqg"],
+    "stat_config": CPPStatConfig(
+        cal_ohlcv = True,
+        cal_moment = False,
+        cal_vwap = False,
+        cal_median = False
+        )
+    }
+
+
 class CppBufferType(Enum):
     SlidingWindowBuffer = "SlidingWindowBuffer"
-    RIngBuffer = "RingBuffer"
+    RingBuffer = "RingBuffer"
     
 class DataFeed:
     """
@@ -74,7 +85,7 @@ class DataFeed:
         # only one buffer per DataFeed
         if buffer_type is CppBufferType.SlidingWindowBuffer:
             self.cpp_buffer: TickBuffer = SlidingWindowBuffer(**buffer_cfg) 
-        elif buffer_type is CppBufferType.RIngBuffer:
+        elif buffer_type is CppBufferType.RingBuffer:
             self.cpp_buffer: TickBuffer = RingBuffer(**buffer_cfg) 
 
         self.symbol: str = symbol

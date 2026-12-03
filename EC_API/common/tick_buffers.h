@@ -28,7 +28,6 @@ public:
     SlidingWindowBuffer(
         DataExtractionPolicy policy, 
         double window, 
-        double tick_size, 
         StatConfig stat_config = {}
         );
         

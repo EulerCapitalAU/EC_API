@@ -73,10 +73,12 @@ template <typename ContainerT>
 class OHLCVStat : public StatBase {
 private:
     ContainerT* container_;
-    double tick_size_; // price precision
+    //double tick_size_; // price precision
+    std::deque<TradeTick> max_dq_;   // front = current high, non-increasing
+    std::deque<TradeTick> min_dq_;   // front = current low, non-decreasing
     OHLCVSnapshot ohlcv_snapshot{};
 public:      
-    OHLCVStat(ContainerT& buf, double tick_size);
+    OHLCVStat(ContainerT& buf);
     void update(const TradeTick& t) override;
     void evict(const TradeTick& t) override;
     OHLCVSnapshot get_snapshot() const;
@@ -142,8 +144,7 @@ void init_stats(
     StatConfig& config, 
     C& tick_container,
     std::array<StatBase*, kStatTypeCount>& stats_array, 
-    std::vector<std::unique_ptr<StatBase>>& active_stats,
-    double tick_size_
+    std::vector<std::unique_ptr<StatBase>>& active_stats
     );
 
 

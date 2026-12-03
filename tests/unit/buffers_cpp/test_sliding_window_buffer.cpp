@@ -15,7 +15,7 @@ TEST(SlidingWindowBuffer, InitStatSuccessAllStatSelected) {
 
     SlidingWindowBuffer buf = SlidingWindowBuffer(
         DataExtractionPolicy::ExtractTradeTickCQG,
-        10.0, 0.25,
+        10.0,
         StatConfig{true, true, true, true}//OHLCV, moments, VWAP, Median
     );
     ASSERT_FALSE(buf.get_stat_snapshot(StatType::OHLCV).is_none());
@@ -29,7 +29,7 @@ TEST(SlidingWindowBuffer, InitStatSuccessNoStatSelected) {
     
     SlidingWindowBuffer buf = SlidingWindowBuffer(
         DataExtractionPolicy::ExtractTradeTickCQG,
-        10.0 /*micro-seconds*/, 0.25,
+        10.0 /*micro-seconds*/,
         StatConfig{false, false, false, false} //OHLCV, moments, VWAP, Median
     );
     ASSERT_TRUE(buf.get_stat_snapshot(StatType::OHLCV).is_none());
@@ -42,7 +42,7 @@ TEST(SlidingWindowBuffer, InitStatSuccessNoStatSelected) {
 TEST(SlidingWindowBuffer, CheckSProperties) {
     SlidingWindowBuffer buf = SlidingWindowBuffer(
         DataExtractionPolicy::ExtractTradeTickCQG,
-        10.0 /*micro-seconds*/, 0.25,
+        10.0 /*micro-seconds*/,
         StatConfig{false, true, false, true} //OHLCV, moments, VWAP, Median
     );
     buf.add_tick({1.0,100.0,9});
@@ -63,7 +63,7 @@ TEST(SlidingWindowBuffer, CheckSProperties) {
 TEST(SlidingWindowBuffer, TickLifeCycle) {
     SlidingWindowBuffer buf = SlidingWindowBuffer(
         DataExtractionPolicy::ExtractTradeTickCQG,
-        10.0 /*micro-seconds*/, 0.25,
+        10.0 /*micro-seconds*/,
         StatConfig{true, false, false, false} //OHLCV, moments, VWAP, Median
     );
     
@@ -110,7 +110,7 @@ TEST(SlidingWindowBuffer, TickLifeCycle) {
 }
 
 TEST(SlidingWindowBuffer, OnTickHappyPath) {
-    SlidingWindowBuffer buf(DataExtractionPolicy::ExtractTradeTickCQG, 1.5, 0.25,
+    SlidingWindowBuffer buf(DataExtractionPolicy::ExtractTradeTickCQG, 1.5,
                              StatConfig{true, false, false, false});
 
     py::object parsed_rtmd = make_parsed_rtmd({

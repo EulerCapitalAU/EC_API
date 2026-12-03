@@ -31,7 +31,7 @@ def test_get_snapshot_happy_path() -> None:
     buf = SlidingWindowBuffer(
         DataExtractionPolicy.ExtractTradeTickCQG,
         10.0,  # window
-        0.25,  # tick_size
+        #0.25,  # tick_size
         StatConfig(cal_ohlcv=True, cal_moment=True, cal_vwap=True, cal_median=False),
     )
     prices = [100, 200, 105, 114, 20, 50, 32]
@@ -54,7 +54,7 @@ def test_get_snapshot_batch_happy_path() -> None:
     buf = SlidingWindowBuffer(
         DataExtractionPolicy.ExtractTradeTickCQG,
         10.0,  # window
-        0.25,  # tick_size
+        #0.25,  # tick_size
         StatConfig(cal_ohlcv=True, cal_moment=True, cal_vwap=True, cal_median=False),
     )
 

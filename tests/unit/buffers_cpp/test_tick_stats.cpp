@@ -8,7 +8,7 @@
 //test OHLCV init 
 TEST(OHLCVStat, InitSuccess) {
     std::deque<TradeTick> window;
-    OHLCVStat<std::deque<TradeTick>> stat_obj(window, 0.01);
+    OHLCVStat<std::deque<TradeTick>> stat_obj(window);
 
     OHLCVSnapshot snap = stat_obj.get_snapshot();
     EXPECT_DOUBLE_EQ(snap.open, 0.0);
@@ -22,7 +22,7 @@ TEST(OHLCVStat, InitSuccess) {
 TEST(OHLCVStat, UpdateSucess) {
     //init
     std::deque<TradeTick> window;
-    OHLCVStat<std::deque<TradeTick>> stat_obj(window, 0.01);
+    OHLCVStat<std::deque<TradeTick>> stat_obj(window);
     
     //ingest data and update stat
     window.push_back({0.0,100.0,10});
@@ -44,7 +44,7 @@ TEST(OHLCVStat, UpdateSucess) {
 TEST(OHLCVStat, EvictSuccess) {
     //init
     std::deque<TradeTick> window;
-    OHLCVStat<std::deque<TradeTick>> stat_obj(window, 0.01);
+    OHLCVStat<std::deque<TradeTick>> stat_obj(window);
     
     window.push_back({0.0,100.0,10});
     stat_obj.update(window.back());
@@ -69,7 +69,7 @@ TEST(OHLCVStat, EvictSuccess) {
 TEST(OHLCVStat, EvictFailEmptyContainer) {
     //init
     std::deque<TradeTick> window;
-    OHLCVStat<std::deque<TradeTick>> stat_obj(window, 0.01);
+    OHLCVStat<std::deque<TradeTick>> stat_obj(window);
     
     TradeTick t = TradeTick({0.0,100.0,10});
     
@@ -86,7 +86,7 @@ TEST(OHLCVStat, EvictFailEmptyContainer) {
 // Sad/edge path: evicting the current HIGH forces a rescan
 TEST(OHLCVStat, EvictRescanHigh) {
     std::deque<TradeTick> window;
-    OHLCVStat<std::deque<TradeTick>> stat_obj(window, 0.01);
+    OHLCVStat<std::deque<TradeTick>> stat_obj(window);
 
     window.push_back({0.0,100.0,10}); stat_obj.update(window.back());
     window.push_back({1.0,105.0,5});  stat_obj.update(window.back()); // high=105
@@ -103,7 +103,7 @@ TEST(OHLCVStat, EvictRescanHigh) {
 // Evicting the current LOW forces a rescan
 TEST(OHLCVStat, EvictRescanLow) {
     std::deque<TradeTick> window;
-    OHLCVStat<std::deque<TradeTick>> stat_obj(window, 0.01);
+    OHLCVStat<std::deque<TradeTick>> stat_obj(window);
 
     window.push_back({0.0,100.0,10}); stat_obj.update(window.back());
     window.push_back({1.0,105.0,5});  stat_obj.update(window.back()); // high=105
@@ -121,7 +121,7 @@ TEST(OHLCVStat, EvictRescanLow) {
 // Neither branch should fire: evicting a tick that's neither high nor low
 TEST(OHLCVStat, EvictNoRescanNeeded) {
     std::deque<TradeTick> window;
-    OHLCVStat<std::deque<TradeTick>> stat_obj(window, 0.01);
+    OHLCVStat<std::deque<TradeTick>> stat_obj(window);
     
     window.push_back({0.0,100.0,10}); stat_obj.update(window.back());
     window.push_back({1.0,105.0,5});  stat_obj.update(window.back());
