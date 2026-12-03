@@ -509,28 +509,83 @@
   refresh();
 })();
 
-// Live Charts
-let currentSocket = null;
+// Live Charts — per-symbol cache: data + socket persist across clicks, only the visible chart is rebuilt
+const feeds = new Map();   // symbol -> { bars: [...], volume: [...], socket }
+let activeSymbol = null;
 let chart = null;
 let candleSeries = null;
+let volumeSeries = null;
+
+function getOrCreateFeed(symbol) {
+  if (feeds.has(symbol)) return feeds.get(symbol);
+
+  const feed = { bars: [], volume: [], socket: null };
+  
+  
+    // --- TEMP: seed with fake bars so you can see the chart before the backend exists ---
+  let t = Math.floor(Date.now() / 1000) - 60 * 30;
+  let price = 70;
+  for (let i = 0; i < 30; i++) {
+    const open = price;
+    const close = open + (Math.random() - 0.5) * 2;
+    const high = Math.max(open, close) + Math.random();
+    const low = Math.min(open, close) - Math.random();
+    const volume = Math.floor(Math.random() * 1000) + 100;
+    feed.bars.push({ time: t, open, high, low, close });
+    feed.volume.push({ time: t, value: volume, color: close >= open ? '#4ade80' : '#f87171' });
+    price = close;
+    t += 60;
+  }
+  // --- end TEMP ---
+  
+  
+  feed.socket = new WebSocket(`ws://${location.host}/ws/feed/${symbol}`);
+  feed.socket.onmessage = (ev) => {
+    const bar = JSON.parse(ev.data);
+    feed.bars.push(bar);
+    feed.volume.push({
+      time: bar.time, value: bar.volume,
+      color: bar.close >= bar.open ? '#4ade80' : '#f87171',
+    });
+
+    if (symbol === activeSymbol) {
+      candleSeries.update(bar);
+      volumeSeries.update(feed.volume[feed.volume.length - 1]);
+    }
+  };
+  feeds.set(symbol, feed);
+  return feed;
+}
 
 function subscribeToFeed(container) {
   const symbol = container.dataset.symbol;
+  activeSymbol = symbol;
 
-  if (currentSocket) currentSocket.close();          // drop the old subscription
+  if (chart) chart.remove();
 
-  if (!chart) {
-    chart = LightweightCharts.createChart(container, { width: container.clientWidth, height: 400 });
-    candleSeries = chart.addCandlestickSeries();
-  } else {
-    candleSeries.setData([]);                         // reuse the chart, clear old symbol's bars
-  }
+  chart = LightweightCharts.createChart(container, {
+    autoSize: true,
+    layout: { background: { color: '#111827' }, textColor: '#e5e7eb' },
+    grid: { vertLines: { color: '#1f2937' }, horzLines: { color: '#1f2937' } },
+    rightPriceScale: { borderColor: '#1f2937' },
+    timeScale: { borderColor: '#1f2937' },
+  });
 
-  currentSocket = new WebSocket(`ws://${location.host}/ws/feed/${symbol}`);
-  currentSocket.onmessage = (ev) => {
-    const snapshot = JSON.parse(ev.data);              // {time, open, high, low, close}
-    candleSeries.update(snapshot);
-  };
+  candleSeries = chart.addCandlestickSeries({
+    upColor: '#4ade80', downColor: '#f87171',
+    borderUpColor: '#4ade80', borderDownColor: '#f87171',
+    wickUpColor: '#4ade80', wickDownColor: '#f87171',
+  });
+
+  volumeSeries = chart.addHistogramSeries({
+    priceFormat: { type: 'volume' },
+    priceScaleId: '',
+    scaleMargins: { top: 0.8, bottom: 0 },
+  });
+
+  const feed = getOrCreateFeed(symbol);
+  candleSeries.setData(feed.bars);
+  volumeSeries.setData(feed.volume);
 }
 
 document.getElementById('feeds-list-data').addEventListener('click', (e) => {
@@ -538,6 +593,11 @@ document.getElementById('feeds-list-data').addEventListener('click', (e) => {
   if (!row) return;
   document.querySelectorAll('#feeds-list-data tr.selected').forEach(r => r.classList.remove('selected'));
   row.classList.add('selected');
+});
+
+document.body.addEventListener('htmx:afterSwap', (evt) => {
+  const container = evt.detail.target.querySelector('#chart-container');
+  if (container) subscribeToFeed(container);
 });
 </script>
 </html>
