@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.templating import Jinja2Templates
 from fastapi import (
     FastAPI, Request, Depends,
@@ -202,13 +203,13 @@ class ControlPanel:
     # ------ Monitor Engine functions ------       
     async def _add_datafeed_monitor_engine(self, datafeed_name: str) -> None:
         await self.channel.broadcast(
-            ("CMD:add_datafeed", ""), 
+            ("CMD:add_datafeed", datafeed_name), 
             self.CMD_CTRL_monitor_engine
             )
         
     async def _remove_datafeed_monitor_engine(self, datafeed_name: str) -> None:
         await self.channel.broadcast(
-            ("CMD:remove_datafeed", ""),              
+            ("CMD:remove_datafeed", datafeed_name),              
             self.CMD_CTRL_monitor_engine
             )
         
@@ -314,6 +315,7 @@ async def _trades_partial(request: Request, control_panel: ControlPanel):
         {"trade_symbols": trade_symbols}
     )
 
+# ----- UI ----
 @router.get("/ui/feeds", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def ui_feeds(request: Request, control_panel: ControlPanel = Depends(get_control_panel)):
     return await _feeds_partial(request, control_panel)
@@ -321,6 +323,16 @@ async def ui_feeds(request: Request, control_panel: ControlPanel = Depends(get_c
 @router.get("/ui/trades", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def ui_trades(request: Request, control_panel: ControlPanel = Depends(get_control_panel)):
     return await _trades_partial(request, control_panel)
+
+@router.get("/ui/select_feed", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def select_feed(request: Request, symbol: str):
+    return templates.TemplateResponse(request, "partials/live_feed.html", {"symbol": symbol})
+
+# ------ Websocket Feeds -----
+
+@router.websocket("/ws/feed/{symbol}")
+async def ws_feed(websocket: WebSocket, symbol: str):
+    ...
 
 # ----- Trade Engine -----
 @router.post("/action/tradefeeds/enable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
@@ -488,11 +500,6 @@ async def action_datafeeds_remove_all(
     await control_panel.remove_all_datafeeds()
     
     return await _feeds_partial(request, control_panel)
-
-
-@router.get("/ui/select_feed", response_class=HTMLResponse)
-async def select_feed(request: Request, symbol: str, control_panel=Depends(get_control_panel)):
-    return templates.TemplateResponse(request, "partials/live_feed.html", {"symbol": symbol})
 
 # ----- Monitor Engine -----
 ## Choose the buffer parameter you want

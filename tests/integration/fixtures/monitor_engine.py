@@ -68,7 +68,7 @@ class MonitorEngineController(Controller):
             raise ControllerInputError(
                 f"stream_name: {out_stream_name} is already in the channel."
                 )
-        self._channel.out_streams.add(out_stream_name)
+        await self._channel.add_out_stream(out_stream_name)
 
         if callback: # often an engine internal function
             callback(out_stream_name)
@@ -88,8 +88,7 @@ class MonitorEngineController(Controller):
                 f"stream_name: {out_stream_name} is not in the channel."
                 )
             
-        self._channel.out_streams.discard(out_stream_name)
-        self._channel.last_ids.pop(out_stream_name, None)   
+        await self._channel.remove_out_stream(out_stream_name)
 
         if callback:
             return callback(out_stream_name)
@@ -99,36 +98,26 @@ class MonitorEngineController(Controller):
     async def add_in_stream(
         self, in_stream_name: str,
         callback: Optional[Callable[[Any], None]] = None,
-        ):
-        if self._channel.in_streams is None:
-            raise ControllerInputError("Channel's 'in_streams' is not configured.")
-            
+        ):            
         if in_stream_name in self._channel.in_streams:
             raise ControllerInputError(
                 f"stream_name: {in_stream_name} is already in the channel."
                 )
             
-        self._channel.in_streams.add(in_stream_name)
+        await self._channel.add_in_stream(in_stream_name)
 
         if callback:
             callback(in_stream_name)
 
-
     async def remove_in_stream(
         self, in_stream_name,
         callback: Optional[Callable[[Any], None]] = None,
-        ):
-        if self._channel.in_streams is None:
-            raise ControllerInputError("Channel's 'in_streams' is not configured.")
-        if self._channel.last_ids is None:
-            raise ControllerInputError("Channel's 'last_ids' is not configured.")
-            
+        ):            
         if in_stream_name not in self._channel.in_streams:
             raise ControllerInputError(
                 f"stream_name: {in_stream_name} is not in the channel."
                 )
-        self._channel.in_streams.discard(in_stream_name)
-        self._channel.last_ids.pop(in_stream_name, None)   
+        await self._channel.remove_in_stream(in_stream_name)
             
         if callback:
             return callback(in_stream_name)
@@ -162,11 +151,13 @@ class MonitorEngine:
         self._notify_evt: asyncio.Event = asyncio.Event() # to wake up the main loop
         
         # ---- Engine Containers ----
-        self.datafeeds: dict[str, DataFeed] = dict() # {}
+        # Note tnat we use the in_stream_name as keys
+        self.datafeeds: dict[str, DataFeed] = dict()
         self.tradefeeds: dict[str, str] = dict()
         self.engine_health: dict[str, dict] = dict() # {"TradeEngine": {}}
         
-        self.active_tracked_stream: set = set() # everything is tracked in here, health or data alike
+        # everything is tracked in here, health or data alike
+        self.active_tracked_stream: set = set() 
         
         self._consumer_tasks: dict = dict() # for ingestion of data
         self._producer_tasks: dict = dict() # for publishing data
@@ -237,36 +228,40 @@ class MonitorEngine:
         
     # ------- Engine functions (Monitor)
     # ==== Data Feed related tasks =====
-    async def _add_datafeed(self, feed_name: str, out_stream_name: str) -> None:       
+    async def _add_datafeed(self, in_stream_name: str, out_stream_name: str) -> None:       
         # upon receiving a in_stream, we also activate add datafeed
 
         # check for names first
-        if feed_name in self.active_tracked_stream:
-            logger.warning(f"[Monitor Engine] {feed_name} is already being tracked.")
+        if in_stream_name in self.active_tracked_stream:
+            logger.warning(f"[Monitor Engine] {in_stream_name} is already being tracked.")
             return 
         
         # stream management
-        await self.controller.add_in_stream(feed_name)
+        await self.controller.add_in_stream(in_stream_name)
         await self.controller.add_out_stream(out_stream_name)
         
-        self.active_tracked_stream.add(feed_name)
+        self.active_tracked_stream.add(in_stream_name)
         
-        logger.info(f"[Monitor Engine] New active tracked stream: {feed_name}.")
+        logger.info(f"[Monitor Engine] New active tracked stream: {in_stream_name}.")
         
         # create a data feed
-        self.datafeeds[feed_name] = DataFeed(
-            feed_name, 
+        self.datafeeds[in_stream_name] = DataFeed(
+            in_stream_name, 
             buffer_type = self.buf_type,
             buffer_cfg = self.buffer_cfg
             )
-        logger.info(f"[Monitor Engine] New active tracked stream: {feed_name}.")
+        logger.info(f"[Monitor Engine] New active tracked stream: {in_stream_name}.")
 
         # Task management
         # spawn an ingestion loop 
-        self._consumer_tasks[feed_name] = await asyncio.create_task(self._recv_raw_tick_loop)
+        self._consumer_tasks[in_stream_name] = asyncio.create_task(
+            self._recv_raw_tick_loop(in_stream_name)
+            )
         
         # spawn a snapshot send loop
-        self._producer_tasks[out_stream_name] = await asyncio.create_task(self._send_stat_snapshots_loop)
+        self._producer_tasks[out_stream_name] = asyncio.create_task(
+            self._send_stat_snapshots_loop(in_stream_name, out_stream_name)
+            )
 
         
     async def _remove_datafeed(self, in_stream_name: str, out_stream_name: str) -> None:
@@ -299,59 +294,56 @@ class MonitorEngine:
         
     async def _update_buffer_type(self) -> bool:        
         if self.buf_type == CppBufferType.RingBuffer:
-            self.buffer = RingBuffer
+            self._buffer = RingBuffer
         else:
-            self.buf_type = SlidingWindowBuffer
+            self._buffer = SlidingWindowBuffer
         return True
     
     async def _recv_raw_tick_loop(self, in_stream_name: str) -> None:
         while not self._terminate_evt.is_set():
-            if self.state is not EngineState.RUNNING:
-                continue
-
             try:
                 raw = await self.channel.listen(in_stream_name)
-                
                 if raw is None:
                     continue
-            
-            # Update DataFeed                
-            self.datafeeds[in_stream_name].on_tick(raw)
-    
+                if self.state is not EngineState.RUNNING:
+                    continue
+                self.datafeeds[in_stream_name].on_tick(raw)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error("[Monitor Engine] _recv_raw_tick_loop(%s): %s", 
+                             in_stream_name, e, exc_info=True)
+                
     async def _send_stat_snapshots_loop(
         self, 
         in_stream_name: str, 
         out_stream_name: str,
-        wait_time: float
+        wait_time: float = 5.0
         ) -> None:
         while not self._terminate_evt.is_set():
+
+            await asyncio.sleep(wait_time)
             if self.state is not EngineState.RUNNING:
                 continue            
 
-            await asyncio.sleep(wait_time)
-
-            # pull and send
-            sts_res = self.datafeeds[in_stream_name].get_stat_snapshot_batch()
-            
+            # pull and send            
             try:
+                sts_res = self.datafeeds[in_stream_name].get_stat_snapshot_batch()
                 await self.channel.broadcast(sts_res, out_stream_name)
-            except (ChannelBroadcastError, ChannelMissingSettingError):
-                pass
-            
-        
-    def _add_send_stat_snapshots_task(self, in_stream_name: str)-> None:...
-  
-    
-    # ------- statsnapshot broadcast
+                
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error("[Monitor Engine] _send_stat_snapshots_loop(%s): %s", 
+                             in_stream_name, e, exc_info=True)
+              
     
     # health info
-    
-    def _send_engine_health_info_loop(self):...
+    async def _send_engine_health_info_loop(self):...
 
-    def _add_send_health_info_task(self):...
+    async def _add_send_health_info_task(self):...
 
-    #---
-    
+    # ---- tasks removal ----
     def _remove_producer_task(self, stream_name: str) -> Optional[asyncio.Task]:
         task = self._producer_tasks.pop(stream_name, None)
         if task is not None:
@@ -368,11 +360,13 @@ class MonitorEngine:
     async def command_response(self, cmd: tuple[Any, ...]) -> None:
         match cmd[0]: 
             case "CMD:add_datafeed": # ("CMD:add_datafeed", "mkt_data:trade_tick:WTI")
-                await self._add_datafeed(cmd[1])
+                out_stream_name: str = "mkt_data:snapshot:"+ cmd[1].split(":")[-1]
+                await self._add_datafeed(cmd[1], out_stream_name)
                 logger.info(f"[Monitor Engine] DataFeed Added: {cmd[1]}")
 
             case "CMD:remove_datafeed":
-                await self._remove_datafeed(cmd[1])
+                out_stream_name: str = "mkt_data:snapshot:"+ cmd[1].split(":")[-1]
+                await self._remove_datafeed(cmd[1], out_stream_name)
                 logger.info(f"[Monitor Engine] DataFeed Removed: {cmd[1]}")
 
             case "CMD:update_df_stat_configs": # ("CMD:update_df_stat_configs", "")
@@ -546,7 +540,6 @@ class MonitorEngine:
         self._terminate_evt.set()
         self._notify_evt.set()
 
-        
     # --- main ---  
     async def run(self) -> None:
         try:

@@ -101,7 +101,7 @@ class TradeEngineController(Controller):
             raise ControllerInputError(
                 f"stream_name: {in_stream_name} is already in the channel."
                 )
-
+            
         # Format Check
         if len(in_stream_name.split(":")) !=3:
             raise ControllerInputError("Incorrect format for stream_name input.")
@@ -122,7 +122,7 @@ class TradeEngineController(Controller):
             await self._subscribe_and_resolve(sub_scope, symbol_name)
             
         # Add in_stream, add symbols
-        self._channel.in_streams.add(in_stream_name)
+        await self._channel.add_in_stream(in_stream_name)
 
         if callback:
             callback(in_stream_name)
@@ -160,8 +160,8 @@ class TradeEngineController(Controller):
             except TradeSessionRequestError as e:
                 raise ControllerInputError(str(e))
                 
-        self._channel.in_streams.discard(in_stream_name)
-        self._channel.last_ids.pop(in_stream_name, None)   
+        await self._channel.remove_in_stream(in_stream_name)
+        #self._channel.last_ids.pop(in_stream_name, None)   
             
         if callback:
             return callback(in_stream_name)

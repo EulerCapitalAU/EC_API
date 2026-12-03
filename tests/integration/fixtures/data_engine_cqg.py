@@ -84,7 +84,7 @@ class DataEngineController(Controller):
         symbol_name = out_stream_name.split(":")[-1]
         
         # Add in_stream, add symbols
-        self._channel.out_streams.add(out_stream_name)
+        await self._channel.add_out_stream(out_stream_name)
 
         if callback: # often an engine internal function
             callback(symbol_name)
@@ -107,8 +107,8 @@ class DataEngineController(Controller):
         if len(out_stream_name.split(":")) !=3:
             raise ControllerInputError("Incorrect format for stream_name input.")
             
-        self._channel.out_streams.discard(out_stream_name)
-        self._channel.last_ids.pop(out_stream_name, None)   
+        await self._channel.remove_out_stream(out_stream_name)
+        #self._channel.last_ids.pop(out_stream_name, None)   
 
         if callback:
             return callback(out_stream_name)
