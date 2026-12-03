@@ -1,9 +1,17 @@
-{% set max_rows = 100 %}
+{% set max_rows = 200 %}
 <div class="symbol-scroll">
   <table class="symbol-table">
     <tbody>
       {% for i in range(max_rows) %}
-      <tr><td>{{ symbols[i] if i < symbols|length else "" }}</td></tr>
+        {% if i < symbols|length %}
+        <tr hx-get="/ui/select_feed?symbol={{ symbols[i] }}"
+            hx-target="#display-data .observe"
+            hx-swap="innerHTML">
+          <td>{{ symbols[i] }}</td>
+        </tr>
+        {% else %}
+        <tr><td></td></tr>
+        {% endif %}
       {% endfor %}
     </tbody>
   </table>
