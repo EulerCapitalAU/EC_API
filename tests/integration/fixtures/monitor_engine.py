@@ -183,7 +183,7 @@ class MonitorEngine:
             "window": 10.0,
             "stat_config": self.datafeed_stat_cfg
             }
-        
+        self.wait_time: float = 5.0
         # ---- Channel and Control----
         self.CTRL_STREAM: str = "CMD:MonitorEngine"
         self.controller: Controller = MonitorEngineController(self.channel)
@@ -318,11 +318,10 @@ class MonitorEngine:
         self, 
         in_stream_name: str, 
         out_stream_name: str,
-        wait_time: float = 5.0
         ) -> None:
         while not self._terminate_evt.is_set():
 
-            await asyncio.sleep(wait_time)
+            await asyncio.sleep(self.wait_time)
             if self.state is not EngineState.RUNNING:
                 continue            
 
@@ -384,7 +383,11 @@ class MonitorEngine:
 
                 await self._update_buffer_type()
                 logger.info(f"[Monitor Engine] Buffer Type updated: {cmd[1]}")
-        
+                
+            case "CMD:update_wait_time":
+                self.wait_time = float(cmd[1])
+                logger.info(f"[Monitor Engine] wait_time updated: {cmd[1]}")
+                
             case "CMD:start_engine":
                 await self.request_start()
             case "CMD:stop_engine":

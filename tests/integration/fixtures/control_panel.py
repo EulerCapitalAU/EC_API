@@ -1,5 +1,7 @@
-from typing import Optional
+from typing import Optional, Any
 import os, json
+import time
+import logging
 from contextlib import asynccontextmanager
 import uvicorn
 from fastapi.responses import HTMLResponse
@@ -13,14 +15,18 @@ from fastapi import (
 )
 from EC_API.channel.base import Channel
 from EC_API.channel.redis import RedisChannel
+from EC_API.common.tick_buffers_ext import StatType
+from EC_API.exceptions import ChannelListenError, ChannelMissingSettingError
+
+logger = logging.getLogger(__name__)
 
 class ControlPanel:
     def __init__(self, channel_cfg_addr:str):
+        self.channel_cfg_addr = channel_cfg_addr
         self.channel: Channel = RedisChannel(
             channel_cfg_addr, 
             service_tag="control_panel_streams"
             )
-        
         # --- 
         self.feeds_in_use_data_engine: set = set()
         self.feeds_in_use_trade_engine: set = set()
@@ -42,7 +48,7 @@ class ControlPanel:
 
     def list_active_trade_symbols(self) -> list[str]:
         return list(self.feeds_in_use_trade_engine)
-
+    
     # ------ Control Panel internal functions ------
     # --- the dispatch function 
     async def publish_event(self, kind: str, content: dict) -> None:
@@ -52,7 +58,17 @@ class ControlPanel:
             event_stream
         )
         
-    # WS datafeeds
+    # ------ WS datafeeds ------
+    async def create_ws_feed_channel(self, stream_name: str) -> RedisChannel:
+        # This make a new channel and hand this to the fastapi
+        channel = RedisChannel(
+            self.channel_cfg_addr, 
+            service_tag="control_panel_streams")
+        await channel.connect()
+        await channel.add_in_stream(stream_name)
+        
+        return channel
+    
     def _write_datafeed_snapshot(self) -> None:...
     def _read_datafeed_snapshot(self) -> None:...
     
@@ -225,6 +241,12 @@ class ControlPanel:
             self.CMD_CTRL_monitor_engine
             )
         
+    async def update_wait_time_monitor_engine(self, new_wait_time: float) -> None:
+        await self.channel.broadcast(
+            ("CMD:update_wait_time", new_wait_time),              
+            self.CMD_CTRL_monitor_engine
+            )
+        
     async def freeze_monitor_engine(self) -> None:
         await self.channel.broadcast(
             ("CMD:freeze_engine", ""), 
@@ -329,10 +351,50 @@ async def select_feed(request: Request, symbol: str):
     return templates.TemplateResponse(request, "partials/live_feed.html", {"symbol": symbol})
 
 # ------ Websocket Feeds -----
+def chart_parse(snapshot: dict) -> dict:
+    bar: dict = {}
+
+    if StatType.OHLCV in snapshot:
+        open_, high, low, close, volume = snapshot[StatType.OHLCV]
+        bar.update(open=open_, high=high, low=low, close=close, volume=volume)
+
+    if StatType.VWAP in snapshot:
+        (vwap,) = snapshot[StatType.VWAP]
+        bar["vwap"] = vwap
+
+    if StatType.MEDIAN in snapshot:
+        (median,) = snapshot[StatType.MEDIAN]
+        bar["median"] = median
+
+    if StatType.MOMENT in snapshot:
+        mean, variance, skewness, kurtosis = snapshot[StatType.MOMENT]
+        bar.update(mean=mean, std=variance ** 0.5, skew=skewness, kurtosis=kurtosis)
+
+    return bar
 
 @router.websocket("/ws/feed/{symbol}")
-async def ws_feed(websocket: WebSocket, symbol: str):
-    ...
+async def ws_feed(websocket: WebSocket, symbol: str) -> None:
+    await websocket.accept()
+    control_panel: ControlPanel = websocket.app.state.control_panel
+    
+    bare_symbol = symbol.split(":")[-1]
+    stream_name = "mkt_data:snapshot:" + bare_symbol
+    
+    channel = await control_panel.create_ws_feed_channel(stream_name)
+    
+    try:
+        while True:
+            snapshot = await channel.listen(stream_name)
+            if snapshot is None:
+                continue
+            bar = chart_parse(snapshot)
+            bar['time'] = int(time.time())
+            await websocket.send_json(bar)
+    except (WebSocketDisconnect, ChannelListenError, ChannelMissingSettingError) as e:
+        logger.warning(f"[ws_feed] closing feed for {symbol}: {e}")
+    finally:
+        await channel.remove_in_stream(stream_name)
+        await channel.disconnect()
 
 # ----- Trade Engine -----
 @router.post("/action/tradefeeds/enable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
@@ -533,6 +595,13 @@ async def action_update_buffer_type_monitor_engine(
     except ValueError:
         return
     await control_panel.update_buffer_type_monitor_engine(buffer_type, size)
+    
+@router.post("/action/cmd/update_wait_time", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def action_update_wait_time(
+        wait_time: float = Form(...),
+        control_panel: ControlPanel = Depends(get_control_panel)
+    ) -> None:
+    await control_panel.update_wait_time_monitor_engine(wait_time)
     
 @router.post("/action/cmd/freeze_monitor_engine", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_freeze_monitor_engine(
