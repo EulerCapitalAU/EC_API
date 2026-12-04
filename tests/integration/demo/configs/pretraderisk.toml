@@ -4,6 +4,11 @@ A14     = "Asset_A"
 Asset_A = "Asset_A"
 CLEV25  = "CL_GENERIC"
 QOV25   = "QO_GENERIC"
+CLE     = "CL_GENERIC"
+RBE     = "RB_GENERIC"
+HOE     = "HO_GENERIC"
+QO      = "QO_GENERIC"
+QP      = "QP_GENERIC"
 
 [global_limits]
 qty_min = 2
@@ -17,6 +22,38 @@ stop_price_max  = 211.0
 stop_price_min  = 101.0
 
 [symbol_limits.CL_GENERIC]
+qty_max         = 12
+price_max       = 202.0
+price_min       = 52.0
+stop_price_max  = 212.0
+stop_price_min  = 102.0
+duration_max    = 10
+
+[symbol_limits.HO_GENERIC]
+qty_max         = 12
+price_max       = 202.0
+price_min       = 52.0
+stop_price_max  = 212.0
+stop_price_min  = 102.0
+duration_max    = 10
+
+[symbol_limits.RB_GENERIC]
+qty_max         = 12
+price_max       = 202.0
+price_min       = 52.0
+stop_price_max  = 212.0
+stop_price_min  = 102.0
+duration_max    = 10
+
+[symbol_limits.QO_GENERIC]
+qty_max         = 12
+price_max       = 202.0
+price_min       = 52.0
+stop_price_max  = 212.0
+stop_price_min  = 102.0
+duration_max    = 10
+
+[symbol_limits.QP_GENERIC]
 qty_max         = 12
 price_max       = 202.0
 price_min       = 52.0

@@ -106,7 +106,7 @@ class TradeEngineController(Controller):
         if len(in_stream_name.split(":")) !=3:
             raise ControllerInputError("Incorrect format for stream_name input.")
             
-        sub_scope = in_stream_name.split(":")[-2] 
+        sub_scope = in_stream_name.split(":")[0] 
         symbol_name = in_stream_name.split(":")[-1]
         
         if not self.SCOPE_MAP.get(sub_scope):
@@ -179,7 +179,7 @@ class TradeEngineController(Controller):
             raise ControllerInputError("Incorrect format for stream_name input.")
 
         sub_scope = in_stream_name.split(":")[0]
-        symbol_name = in_stream_name.split(":")[1]
+        symbol_name = in_stream_name.split(":")[-1]
 
         if not self.SCOPE_MAP.get(sub_scope):
             raise ControllerInputError(f"{sub_scope} is an invalid sub_scope.")
