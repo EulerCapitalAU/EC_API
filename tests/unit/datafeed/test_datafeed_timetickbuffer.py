@@ -9,7 +9,6 @@ Created on Thu Sep 11 09:40:47 2025
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 # Pyhton Package imports
-import numpy as np
 # EC_API imports
 from EC_API.common.tick_buffers_ext import (
     SlidingWindowBuffer, RingBuffer, 
@@ -17,11 +16,6 @@ from EC_API.common.tick_buffers_ext import (
     StatType
     )
 from EC_API.common.tick_buffers_ext import StatConfig as CPPStatConfig
-from EC_API.common.stat_metrics import (
-    VWAP, OHLC, 
-    MeanPrice, MeanVolume, 
-    StdPrice, StdVolume
-    )
 from EC_API.common.data_feeds import DataFeed
 
 @dataclass
