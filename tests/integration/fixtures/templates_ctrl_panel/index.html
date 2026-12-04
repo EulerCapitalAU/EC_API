@@ -11,6 +11,7 @@
       --bg: #0b0f17; --panel: #111827; --panel-2: #0f172a; --border: #1f2937;
       --text: #e5e7eb; --muted: #94a3b8; --accent: #60a5fa; --danger: #f87171;
       --pill-bg: #1e293b; --pill-bd: #334155; --input-bg: #0b1220; --input-bd: #23324a; --good: #4ade80;
+      --good-rgb: 74,222,128; --danger-rgb: 248,113,113;
       --radius: 14px; --radius-sm: 3px; --gap: 14px;
     }
     * { box-sizing: border-box; }
@@ -41,7 +42,12 @@
     button:active { transform: translateY(1px); }
     .btn-accent { border-color: #3b82f6; box-shadow: inset 0 0 0 1px rgba(59,130,246,.3); }
     .btn-danger { border-color: #ef4444; box-shadow: inset 0 0 0 1px rgba(239,68,68,.35); }
-
+    
+    .interval-btn { min-width: 44px; }
+    .interval-btn.selected {
+      background: var(--accent); color: #0b0f17;
+      border-color: var(--accent); font-weight: 600;
+    }
     .transport { display: flex; gap: 10px; align-items: center; justify-content: center; }
 
     .btn-circle {
@@ -125,7 +131,7 @@
       background: #1b294a; color: var(--text);
       white-space: nowrap; */ /* long text stays on one line -> scrolls instead of growing */
     }
-    .display-col { padding: 20px; display: flex; flex-direction: column; gap: var(--gap); }
+    .display-col { padding: 5px; display: flex; flex-direction: column; gap: var(--gap); }
 
     .tab-label {
       display: flex; align-items: center;
@@ -173,12 +179,26 @@
       border-radius: 999px; padding: 5px 10px; font-size: 12px;
     }
     .observe {
-      border: 1px dashed var(--border); border-radius: var(--radius);
+      border: 1px solid var(--border); border-radius: var(--radius);
       padding: 14px; min-height: 160px; color: var(--muted);
       display: flex; flex-direction: column; gap: 8px;
     }
     .observe h3 { margin: 0; font-size: 13px; color: var(--text); font-weight: 600; }
     .observe .placeholder { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; }
+    
+    .stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin-top: 10px; }
+    .stat-tile {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+      padding: 8px 10px; display: flex; flex-direction: column; gap: 2px;
+    }
+    .stat-tile.flash-up { animation: flash-good 0.6s ease-out; }
+    .stat-tile.flash-down { animation: flash-bad 0.6s ease-out; }
+    @keyframes flash-good { from { background-color: rgba(var(--good-rgb), .35); } to { background-color: var(--panel-2); } }
+    @keyframes flash-bad  { from { background-color: rgba(var(--danger-rgb), .35); } to { background-color: var(--panel-2); } }
+    
+    .stat-label { font-size: 11px; color: var(--muted); }
+    .stat-value { font-size: 15px; font-weight: 600; color: var(--text); }
+  
   </style>
 </head>
 <body>
@@ -248,6 +268,52 @@
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Remove All</button>
             </div>
           </form>
+        </div>
+        
+        <div class="panel">
+          <h2>Bar Interval</h2>
+          <div class="row" id="interval-group">
+            <button type="button" class="interval-btn selected" data-seconds="1"
+              hx-post="/action/cmd/update_wait_time" hx-swap="none"
+              hx-vals='{"wait_time": "1"}'
+              hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
+              onclick="document.querySelectorAll('#interval-group .selected').forEach(b=>b.classList.remove('selected')); this.classList.add('selected');">1s</button>
+            <button type="button" class="interval-btn" data-seconds="5"
+              hx-post="/action/cmd/update_wait_time" hx-swap="none"
+              hx-vals='{"wait_time": "5"}'
+              hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
+              onclick="document.querySelectorAll('#interval-group .selected').forEach(b=>b.classList.remove('selected')); this.classList.add('selected');">5s</button>
+            <button type="button" class="interval-btn" data-seconds="10"
+              hx-post="/action/cmd/update_wait_time" hx-swap="none"
+              hx-vals='{"wait_time": "10"}'
+              hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
+              onclick="document.querySelectorAll('#interval-group .selected').forEach(b=>b.classList.remove('selected')); this.classList.add('selected');">10s</button>           
+            <button type="button" class="interval-btn" data-seconds="30"
+              hx-post="/action/cmd/update_wait_time" hx-swap="none"
+              hx-vals='{"wait_time": "30"}'
+              hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
+              onclick="document.querySelectorAll('#interval-group .selected').forEach(b=>b.classList.remove('selected')); this.classList.add('selected');">30s</button>
+            <button type="button" class="interval-btn" data-seconds="60"
+              hx-post="/action/cmd/update_wait_time" hx-swap="none"
+              hx-vals='{"wait_time": "60"}'
+              hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
+              onclick="document.querySelectorAll('#interval-group .selected').forEach(b=>b.classList.remove('selected')); this.classList.add('selected');">1m</button>
+            <button type="button" class="interval-btn" data-seconds="120"
+              hx-post="/action/cmd/update_wait_time" hx-swap="none"
+              hx-vals='{"wait_time": "120"}'
+              hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
+              onclick="document.querySelectorAll('#interval-group .selected').forEach(b=>b.classList.remove('selected')); this.classList.add('selected');">2m</button>
+            <button type="button" class="interval-btn" data-seconds="300"
+              hx-post="/action/cmd/update_wait_time" hx-swap="none"
+              hx-vals='{"wait_time": "300"}'
+              hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
+              onclick="document.querySelectorAll('#interval-group .selected').forEach(b=>b.classList.remove('selected')); this.classList.add('selected');">5m</button>
+            <button type="button" class="interval-btn" data-seconds="600"
+              hx-post="/action/cmd/update_wait_time" hx-swap="none"
+              hx-vals='{"wait_time": "600"}'
+              hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
+              onclick="document.querySelectorAll('#interval-group .selected').forEach(b=>b.classList.remove('selected')); this.classList.add('selected');">10m</button>
+          </div>
         </div>
       </section>
 
@@ -467,7 +533,7 @@
 
     <section id="display-data" class="page">
       <div class="observe">
-        <h3>Live Tick Feed</h3>
+        <h3>Live Data Feed</h3>
         <div class="placeholder">WS feed not wired yet — reserved for streaming tick data.</div>
       </div>
     </section>
@@ -510,18 +576,47 @@
 })();
 
 // Live Charts — per-symbol cache: data + socket persist across clicks, only the visible chart is rebuilt
-const feeds = new Map();   // symbol -> { bars: [...], volume: [...], socket }
+const feeds = new Map();   // symbol -> { bars: [...], volume: [...], socket, lastSnapshot }
 let activeSymbol = null;
+let activeStatRow = null;
 let chart = null;
 let candleSeries = null;
 let volumeSeries = null;
 
+const STAT_FIELDS = ['open','high','low','close','volume','vwap','mean','median','std','skew','kurtosis'];
+
+function formatStat(field, value) {
+  if (value === undefined || value === null) return '-';
+  if (field === 'volume') {
+    if (value >= 1e6) return (value / 1e6).toFixed(1) + 'M';
+    if (value >= 1e3) return (value / 1e3).toFixed(1) + 'K';
+    return String(Math.round(value));
+  }
+  return Number(value).toFixed(2);
+}
+
+function renderStatRow(statRow, bar, prevBar) {
+  if (!statRow || !bar) return;
+  STAT_FIELDS.forEach(field => {
+    const tile = statRow.querySelector(`[data-field="${field}"]`);
+    if (!tile) return;
+    tile.querySelector('.stat-value').textContent = formatStat(field, bar[field]);
+
+    tile.classList.remove('flash-up', 'flash-down');
+    void tile.offsetWidth; // force reflow so the flash animation replays on repeated updates, not just the first
+    if (prevBar && bar[field] != null && prevBar[field] != null) {
+      if (bar[field] > prevBar[field]) tile.classList.add('flash-up');
+      else if (bar[field] < prevBar[field]) tile.classList.add('flash-down');
+    }
+  });
+}
+
 function getOrCreateFeed(symbol) {
   if (feeds.has(symbol)) return feeds.get(symbol);
 
-  const feed = { bars: [], volume: [], socket: null };
-  
-  
+  const feed = { bars: [], volume: [], socket: null, lastSnapshot: null };
+
+
     // --- TEMP: seed with fake bars so you can see the chart before the backend exists ---
   let t = Math.floor(Date.now() / 1000) - 60 * 30;
   let price = 70;
@@ -537,29 +632,41 @@ function getOrCreateFeed(symbol) {
     t += 60;
   }
   // --- end TEMP ---
-  
-  
+
+
   feed.socket = new WebSocket(`ws://${location.host}/ws/feed/${symbol}`);
+
   feed.socket.onmessage = (ev) => {
     const bar = JSON.parse(ev.data);
-    feed.bars.push(bar);
-    feed.volume.push({
-      time: bar.time, value: bar.volume,
-      color: bar.close >= bar.open ? '#4ade80' : '#f87171',
-    });
+    const prevSnapshot = feed.lastSnapshot;
+    const hasOHLC = bar.open !== undefined;   // a VWAP/Median-only tick won't carry OHLC fields
+
+    if (hasOHLC) {
+      feed.bars.push(bar);
+      feed.volume.push({
+        time: bar.time, value: bar.volume,
+        color: bar.close >= bar.open ? '#4ade80' : '#f87171',
+      });
+    }
+    feed.lastSnapshot = bar;
 
     if (symbol === activeSymbol) {
-      candleSeries.update(bar);
-      volumeSeries.update(feed.volume[feed.volume.length - 1]);
+      if (hasOHLC) {
+        candleSeries.update(bar);
+        volumeSeries.update(feed.volume[feed.volume.length - 1]);
+      }
+      renderStatRow(activeStatRow, bar, prevSnapshot);
     }
   };
+
   feeds.set(symbol, feed);
   return feed;
 }
 
-function subscribeToFeed(container) {
+function subscribeToFeed(container, statRow) {
   const symbol = container.dataset.symbol;
   activeSymbol = symbol;
+  activeStatRow = statRow;
 
   if (chart) chart.remove();
 
@@ -577,15 +684,24 @@ function subscribeToFeed(container) {
     wickUpColor: '#4ade80', wickDownColor: '#f87171',
   });
 
-  volumeSeries = chart.addHistogramSeries({
-    priceFormat: { type: 'volume' },
-    priceScaleId: '',
-    scaleMargins: { top: 0.8, bottom: 0 },
+  candleSeries.priceScale().applyOptions({
+      scaleMargins: { top: 0.05, bottom: 0.25 },
   });
+
+    volumeSeries = chart.addHistogramSeries({
+      priceFormat: { type: 'volume' },
+      priceScaleId: '',
+    });
+
+    volumeSeries.priceScale().applyOptions({
+      scaleMargins: { top: 0.8, bottom: 0 },
+    });
 
   const feed = getOrCreateFeed(symbol);
   candleSeries.setData(feed.bars);
   volumeSeries.setData(feed.volume);
+
+  renderStatRow(statRow, feed.lastSnapshot, null);
 }
 
 document.getElementById('feeds-list-data').addEventListener('click', (e) => {
@@ -597,7 +713,8 @@ document.getElementById('feeds-list-data').addEventListener('click', (e) => {
 
 document.body.addEventListener('htmx:afterSwap', (evt) => {
   const container = evt.detail.target.querySelector('#chart-container');
-  if (container) subscribeToFeed(container);
+  const statRow = evt.detail.target.querySelector('#stat-row');
+  if (container) subscribeToFeed(container, statRow);
 });
 </script>
 </html>

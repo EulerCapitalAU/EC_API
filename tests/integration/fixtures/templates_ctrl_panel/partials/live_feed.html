@@ -1,2 +1,9 @@
-<h3>Live Tick Feed — {{ symbol }}</h3>
+<h3>Live Tick Feed - {{ symbol.split(":")[-1] }}</h3>
 <div id="chart-container" data-symbol="{{ symbol }}" style="width:100%; height:400px;"></div>
+<div id="stat-row" class="stat-row">
+{% for field, label in [("open","Open"), ("high","High"), ("low","Low"), ("close","Close"), ("volume", "Volume"), ("vwap","VWAP"), ("median","Median"), ("mean", "Mean"), ("std","Std"), ("skew","Skew"), ("kurtosis","Kurtosis")] %}
+  <div class="stat-tile" data-field="{{ field }}">
+    <span class="stat-label">{{ label }}</span><span class="stat-value">-</span>
+  </div>
+{% endfor %}
+</div>
