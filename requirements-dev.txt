@@ -8,5 +8,5 @@ mypy
 ruff
 websockets
 gcovr
-fastapi
+fastapi<0.142
 uvicorn
