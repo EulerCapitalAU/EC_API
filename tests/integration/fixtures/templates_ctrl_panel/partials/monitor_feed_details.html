@@ -1,0 +1,10 @@
+<h3>Monitor Engine - {{ symbol.split(":")[-1] }}</h3>
+<div id="monitor-stat-wrap" data-symbol="{{ symbol }}">
+  <div id="stat-row" class="stat-row">
+  {% for field, label in [("open","Open"), ("high","High"), ("low","Low"), ("close","Close"), ("volume", "Volume"), ("vwap","VWAP"), ("median","Median"), ("mean", "Mean"), ("std","Std"), ("skew","Skew"), ("kurtosis","Kurtosis")] %}
+    <div class="stat-tile" data-field="{{ field }}">
+      <span class="stat-label">{{ label }}</span><span class="stat-value">-</span>
+    </div>
+  {% endfor %}
+  </div>
+</div>

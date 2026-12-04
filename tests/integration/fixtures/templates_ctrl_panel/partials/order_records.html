@@ -1,0 +1,12 @@
+<h3>Order Records - {{ symbol }}</h3>
+{% if records %}
+<table class="symbol-table">
+  <tbody>
+    {% for r in records %}
+    <tr><td>{{ r }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="placeholder">No order records yet for {{ symbol }}.</div>
+{% endif %}

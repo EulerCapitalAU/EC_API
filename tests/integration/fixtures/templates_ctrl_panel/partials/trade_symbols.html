@@ -1,9 +1,18 @@
-{% set max_rows = 100 %}
+{% set max_rows = 200 %}
 <div class="symbol-scroll">
   <table class="symbol-table">
     <tbody>
       {% for i in range(max_rows) %}
-      <tr><td>{{ trade_symbols[i] if i < trade_symbols|length else "" }}</td></tr>
+        {% if i < trade_symbols|length %}
+        {% set bare = trade_symbols[i].split(":")[-1] %}
+        <tr hx-get="/ui/select_trade_symbol?symbol={{ bare }}"
+            hx-target="#display-trade .observe"
+            hx-swap="innerHTML">
+          <td>{{ bare }}</td>
+        </tr>
+        {% else %}
+        <tr><td></td></tr>
+        {% endif %}
       {% endfor %}
     </tbody>
   </table>

@@ -1,0 +1,20 @@
+{% set max_rows = 200 %}
+<div class="symbol-scroll">
+  <table class="symbol-table">
+    <tbody>
+      {% for i in range(max_rows) %}
+        {% if i < symbols|length %}
+        <tr hx-get="/ui/select_monitor_feed?symbol={{ symbols[i] }}"
+            hx-target="#display-monitor .observe"
+            hx-swap="innerHTML">
+          <td>{{ symbols[i] }}</td>
+          <td><span class="status-dot" title="health check not wired yet"></span></td>
+        </tr>
+        {% else %}
+        <tr><td></td><td></td></tr>
+        {% endif %}
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
