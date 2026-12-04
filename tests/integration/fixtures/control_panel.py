@@ -80,7 +80,6 @@ class ControlPanel:
         
         await self._add_stream_data_engine(stream_name)
         
-        # !!! Might need to change stream_name
         await self._add_datafeed_monitor_engine(stream_name)
         
     async def remove_datafeed(self, symbol: str) -> None:
@@ -119,14 +118,14 @@ class ControlPanel:
             )
 
     async def enable_tradefeeds_trade_engine(self, symbol: str) -> None: 
-        stream_name = "trade_subs:orders:"+symbol
+        stream_name = "order_info:orders:"+symbol
         self.feeds_in_use_trade_engine.add(stream_name)
         
         await self._add_trade_feed_trade_engine(stream_name) 
 
         
     async def disable_tradefeeds_trade_engine(self, symbol:str) -> None: 
-        stream_name = "trade_subs:orders:"+symbol
+        stream_name = "order_info:orders:"+symbol
         self.feeds_in_use_trade_engine.remove(stream_name)
 
         await self._remove_trade_feed_trade_engine(stream_name)
@@ -337,6 +336,12 @@ async def _trades_partial(request: Request, control_panel: ControlPanel):
         {"trade_symbols": trade_symbols}
     )
 
+async def _monitor_feeds_partial(request: Request, control_panel: ControlPanel):
+    feeds = control_panel.list_active_datafeeds()
+    return templates.TemplateResponse(
+        request, "partials/monitor_feeds.html", {"symbols": feeds}
+    )
+
 # ----- UI ----
 @router.get("/ui/feeds", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def ui_feeds(request: Request, control_panel: ControlPanel = Depends(get_control_panel)):
@@ -346,9 +351,27 @@ async def ui_feeds(request: Request, control_panel: ControlPanel = Depends(get_c
 async def ui_trades(request: Request, control_panel: ControlPanel = Depends(get_control_panel)):
     return await _trades_partial(request, control_panel)
 
+@router.get("/ui/monitor_feeds", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def ui_monitor_feeds(request: Request, control_panel: ControlPanel = Depends(get_control_panel)):
+    return await _monitor_feeds_partial(request, control_panel)
+
+
 @router.get("/ui/select_feed", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def select_feed(request: Request, symbol: str):
     return templates.TemplateResponse(request, "partials/live_feed.html", {"symbol": symbol})
+
+@router.get("/ui/select_trade_symbol", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def select_trade_symbol(request: Request, symbol: str):
+    records = await query_order_records(symbol)
+    return templates.TemplateResponse(
+        request, "partials/order_records.html", {"symbol": symbol, "records": records}
+    )
+
+@router.get("/ui/select_monitor_feed", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def select_monitor_feed(request: Request, symbol: str):
+    return templates.TemplateResponse(request, "partials/monitor_feed_detail.html", {"symbol": symbol})
+
+
 
 # ------ Websocket Feeds -----
 def chart_parse(snapshot: dict) -> dict:
@@ -395,6 +418,17 @@ async def ws_feed(websocket: WebSocket, symbol: str) -> None:
     finally:
         await channel.remove_in_stream(stream_name)
         await channel.disconnect()
+        
+# ----- Recorder related -----
+async def query_order_records(symbol: str) -> list[dict]:
+    # TODO: query ord_sts_table_name in TRADE_LOG_DB_ADDR for this symbol — see the
+    # staleness/filtering design from the earlier brainstorm (latest row where
+    # cl_order_id IS NOT NULL, not just latest by timestamp).
+    # Not wired yet: ControlPanel doesn't currently hold TRADE_LOG_DB_ADDR or
+    # ord_sts_table_name at all — those are only loaded inside TradeEngineCQG.__init__
+    # from its own usr_cfg. You'll need to hand ControlPanel that path (new constructor
+    # arg, or point it at the same usr_cfg) before this can do a real query.
+    return []
 
 # ----- Trade Engine -----
 @router.post("/action/tradefeeds/enable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
@@ -530,7 +564,9 @@ async def action_datafeeds_add(
             await control_panel.add_datafeed(s)
             
     # return updated feeds partial (HTMX swaps it in place)
-    return await _feeds_partial(request, control_panel)
+    resp = await _feeds_partial(request, control_panel)
+    resp.headers["HX-Trigger"] = "feeds-changed"
+    return resp
 
 @router.post("/action/datafeeds/remove", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_datafeeds_remove(
@@ -548,7 +584,9 @@ async def action_datafeeds_remove(
 
         await control_panel.remove_datafeed(s)
         
-    return await _feeds_partial(request, control_panel)
+    resp = await _feeds_partial(request, control_panel)
+    resp.headers["HX-Trigger"] = "feeds-changed"
+    return resp
 
 @router.post("/action/datafeeds/remove_all", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_datafeeds_remove_all(
@@ -561,7 +599,9 @@ async def action_datafeeds_remove_all(
 
     await control_panel.remove_all_datafeeds()
     
-    return await _feeds_partial(request, control_panel)
+    resp = await _feeds_partial(request, control_panel)
+    resp.headers["HX-Trigger"] = "feeds-changed"
+    return resp
 
 # ----- Monitor Engine -----
 ## Choose the buffer parameter you want

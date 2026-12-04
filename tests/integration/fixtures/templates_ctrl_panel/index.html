@@ -438,9 +438,7 @@
               <input name="stop_price" type="number" placeholder="Stop Price" data-show-for="new_order,modify_order" data-show-for-order-type="STP,STL" />
             
               <button class="btn-accent" style="margin-left: auto;" type="submit">Submit</button>
-            </form>
-            
-          </form>
+            </form>            
         </div>
 
       </section>
@@ -521,14 +519,16 @@
             hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'></div>
         </div>
       </section>
-
+      
       <section id="symbols-monitor" class="page">
         <div class="panel">
           <h2>Active Feeds</h2>
-        </div>
+            <div id="feeds-list-monitor" hx-get="/ui/monitor_feeds" hx-trigger="load, feeds-changed from:body"
+              hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'></div>
+          </div>
       </section>
     </aside>
-
+    
     <aside class="display-col">
 
     <section id="display-data" class="page">
@@ -651,7 +651,7 @@ function getOrCreateFeed(symbol) {
     feed.lastSnapshot = bar;
 
     if (symbol === activeSymbol) {
-      if (hasOHLC) {
+      if (hasOHLC && candleSeries) {
         candleSeries.update(bar);
         volumeSeries.update(feed.volume[feed.volume.length - 1]);
       }
@@ -704,6 +704,14 @@ function subscribeToFeed(container, statRow) {
   renderStatRow(statRow, feed.lastSnapshot, null);
 }
 
+function subscribeToStatOnly(wrap, statRow) {
+  const symbol = wrap.dataset.symbol;
+  activeSymbol = symbol;
+  activeStatRow = statRow;
+  const feed = getOrCreateFeed(symbol);
+  renderStatRow(statRow, feed.lastSnapshot, null);
+}
+
 document.getElementById('feeds-list-data').addEventListener('click', (e) => {
   const row = e.target.closest('tr[hx-get]');
   if (!row) return;
@@ -711,10 +719,29 @@ document.getElementById('feeds-list-data').addEventListener('click', (e) => {
   row.classList.add('selected');
 });
 
+document.getElementById('feeds-list-trade').addEventListener('click', (e) => {
+  const row = e.target.closest('tr[hx-get]');
+  if (!row) return;
+  document.querySelectorAll('#feeds-list-trade tr.selected').forEach(r => r.classList.remove('selected'));
+  row.classList.add('selected');
+});
+
+document.getElementById('feeds-list-monitor').addEventListener('click', (e) => {
+  const row = e.target.closest('tr[hx-get]');
+  if (!row) return;
+  document.querySelectorAll('#feeds-list-monitor tr.selected').forEach(r => r.classList.remove('selected'));
+  row.classList.add('selected');
+});
+
 document.body.addEventListener('htmx:afterSwap', (evt) => {
   const container = evt.detail.target.querySelector('#chart-container');
   const statRow = evt.detail.target.querySelector('#stat-row');
-  if (container) subscribeToFeed(container, statRow);
+  if (container) {
+    subscribeToFeed(container, statRow);
+  } else {
+    const wrap = evt.detail.target.querySelector('#monitor-stat-wrap');
+    if (wrap) subscribeToStatOnly(wrap, statRow);
+  }
 });
 </script>
 </html>
