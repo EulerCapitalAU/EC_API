@@ -58,6 +58,7 @@ class FakeServerBrainCQG(ServerBrain):
         self.tape_registry: dict[int, SourceTape] = defaultdict(SourceTape)
         self._data_producers_registry: dict[int, asyncio.Task] = dict()
 
+        # producer task publish to a stream_router
         # ----- Trade Server
         self.trade_stream_router: StreamRouter = StreamRouter()
 
