@@ -38,7 +38,8 @@ from EC_API.exceptions import (
     ConnectTimeOutError,
     SymbolResolutionError,
     TransportConnectError,
-    RecorderCriticalError
+    RecorderCriticalError,
+    FailRegisterError
 )
 from EC_API._typing import (
     OrderStatusTypeCQG,
@@ -291,7 +292,7 @@ class TradeSessionCQG:
             else:
                 metadata = self._symbol_registry.get_metadata(symbol_name)
                 return [metadata]
-        except (SymbolResolutionError, ConnectTimeOutError) as e:
+        except (SymbolResolutionError, FailRegisterError, ConnectTimeOutError) as e:
             raise TradeSessionRequestError(str(e))
 
     async def unsubscribe_symbol(self, symbol_name: str) -> Optional[list[ContractMetaDataType]]:

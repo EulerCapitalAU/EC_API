@@ -1,5 +1,6 @@
 import asyncio
 from collections import defaultdict
+import tomllib
 from typing import Any
 import logging
 
@@ -12,6 +13,13 @@ from EC_API.ext.WebAPI.user_session_2_pb2 import LoggedOff as LOff
 from EC_API.ext.WebAPI.webapi_2_pb2 import InformationReport as InfoRp
 from EC_API.connect.cqg.base import ConnectCQG
 from EC_API.transport.routers import StreamRouter
+from EC_API.utility.symbol_registry import SymbolRegistry
+from EC_API.utility.error_handlers import toml_loader_error_handler
+from EC_API.exceptions import (
+    ConfigInputError, 
+    ConfigFormatError, 
+    DuplicateSymbolError
+    )
 from tests.unit.fixtures.server_msg_builders_CQG import (
     # --- Session + Metadatat
     build_logon_result_server_msg,
@@ -36,6 +44,19 @@ from tests.servers.tape import SourceTape, GBMTape
 
 logger = logging.getLogger(__name__)
 
+TAPE_MAP = {
+    "GBM": GBMTape
+    }
+
+TAPE_FORMAT = {
+    "GBM": {
+        "seed": int, 
+        "start_s": int,
+        'scale': float,
+        'mu': float,
+        'sigma': float
+        }
+    }
 
 def client_msg_type(client_msg: ClientMsg) -> list[str]:
     return [fd.name for fd, val in client_msg.ListFields()]
@@ -45,6 +66,8 @@ class FakeServerBrainCQG(ServerBrain):
             self, 
             success_decisions: dict = dict(),
             extra_instructions: dict = dict(),
+            cfg_file: str = "",
+            allowed_symbols_param: dict = dict()
             ):
         # --- Settings
         self.success_decisions = success_decisions # Determine if a response return success or not
@@ -52,6 +75,11 @@ class FakeServerBrainCQG(ServerBrain):
         
         self._mid: int = 0
         self.pong_delay: float = 2.0
+        
+        # symbol management
+        self.symbol_registry: SymbolRegistry = SymbolRegistry()
+        self._latest_contract_id: int = 0
+        
         # ----- Data Server
         self.data_stream_router: StreamRouter = StreamRouter() # tick data
         
@@ -59,18 +87,59 @@ class FakeServerBrainCQG(ServerBrain):
         self._data_producers_registry: dict[int, asyncio.Task] = dict()
 
         # producer task publish to a stream_router
+        
         # ----- Trade Server
         self.trade_stream_router: StreamRouter = StreamRouter()
 
         self.order_registry: dict[int, Any] = None # (order_id, quote)
         self._order_matching_registry: dict[int, asyncio.Task] = dict()
         
-    def mid(self): # message id
+    def mid(self) -> int: # message id
         self._mid += 1
         if self._mid > 2_000_000_000:  # Hard limit set by CQG
             self._mid = 1
         return self._mid
+    
+    def latest_contract_id(self) -> int:
+        return self._latest_contract_id
+    
+    #-------- Configs
+    def load_toml(self, path: str) -> None:
+        # This server omit the symbol resolution of translating 
+        # variety of symbols to the generic one. We assume the user
+        # subscribe to the exact match of symbol
+        with toml_loader_error_handler(ConfigInputError, ConfigFormatError):
+            with open(path, mode="rb") as f:
+                para = tomllib.load(f)
 
+                if para.get("allowed_symbols") is None :
+                    raise ConfigInputError("The field 'allowed_sybols' is missing.")
+                
+                for symbol in para["allowed_symbols"]:
+                    if "tape_type" not in para["allowed_symbols"][symbol]:
+                        raise ConfigInputError(f"The field 'tape_type' is missing in {symbol}.")
+                        
+                    tape_type = para["allowed_symbols"][symbol]["tape_type"] 
+                    if (tape_type not in TAPE_MAP.keys() or 
+                        tape_type not in TAPE_FORMAT.keys()):
+                        raise ConfigFormatError(
+                            f"'{para["allowed_symbols"][symbol]["tape_type"]}' is not an allowed type of tape."
+                            )
+                        
+                    tape_param = dict()
+                    for field in TAPE_FORMAT[tape_type].keys():                        
+                        if field not in para["allowed_symbols"][symbol].keys():
+                            raise ConfigFormatError(f"Field: {field} is missing in the config file.")
+                            
+                        if not isinstance(para["allowed_symbols"][symbol][field], TAPE_FORMAT[tape_type][field]):
+                            raise TypeError(f"Field: {field} has to be of type: {TAPE_FORMAT[field]}.")
+                            
+                        tape_param[field] = para["allowed_symbols"][symbol][field]
+                        
+                    # !!! meta data method to be implemented later
+                    self.register_symbol_and_tape(symbol, tape_type, tape_param)
+                    
+                
     # ---- The logic for server response ----
     async def response_logic(self, msg: ClientMsg, **kwargs) -> ServerMsg | None:
         msg_name = client_msg_type(msg)[0] 
@@ -131,7 +200,60 @@ class FakeServerBrainCQG(ServerBrain):
                 logger.warning()
                 pass
             
+    # ================ Exchange's Tasks ================
+    # ---------- Data Related ----------
+    def spawn_mkt_data_stream(
+            self, contract_id:int,
+            out_queue: asyncio.Queue
+        ) -> asyncio.Queue:
+        # allow Exchange object to call this function and create a data_stream 
+        # per connection
+        stream_queue = self.data_stream_router.subscribe(contract_id)
+        stream_task = asyncio.create_task(self._mkt_data_stream_loop(stream_queue, out_queue))
+
+        return stream_queue 
+    
+    def register_symbol_and_tape(
+            self, 
+            symbol_name: str, 
+            tape_type: str, 
+            tape_param: dict[str, Any]
+        ) -> None:
+        
+        try:
+            self.symbol_registry.add_symbol(symbol_name, self._latest_contract_id)
+            self.symbol_registry.add_metadata(symbol_name, {}) # !!! fix metadata later
             
+            self.tape_registry[self._latest_contract_id] = TAPE_MAP[tape_type](**tape_param)
+            
+            self._latest_contract_id +=1
+        except DuplicateSymbolError as e:
+            logger.warning(str(e))
+
+            
+    async def _symbol_data_producer_loop(self, contract_id: int) -> None:
+        # produce data, publish to the stream router
+        while True:
+            for tick in self.tape_registry[contract_id].replay():            
+                await self.data_stream_router.publish(contract_id, tick)    
+        
+    async def _mkt_data_stream_loop(
+            self, contract_id: int, 
+            stream_queue: asyncio.Queue, # assumed to be a unique queue from the stream router
+            out_queue: asyncio.Queue
+        ) -> None:
+        # the streaming data to a client, one loop per connection
+        try:
+            while True:
+                tick = await stream_queue.get() #!!! change this to tape generate
+                await out_queue.put(tick)
+        finally:
+            self.data_stream_router.unsubscribe(contract_id, stream_queue)
+            
+        
+    # ---------- Trade Related ----------
+    
+    # ================ CQG Msg Handling ================
     # ---------------- Sessions ----------------
     async def _logon_response(self, client_msg: ClientMsg) -> ServerMsg | None:
         if self.success_decisions.get("logon") is not None:

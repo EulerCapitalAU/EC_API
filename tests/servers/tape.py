@@ -10,9 +10,9 @@ class SourceTape(Protocol):
 
 class GBMTape(SourceTape):
     # Geometric Brownian Motion
-    def __init__(self, seed: int, s: int, scale: float, mu: float, sigma:float):
+    def __init__(self, seed: int, start_s: int, scale: float, mu: float, sigma:float):
         self._seed: int = seed
-        self._start_s: int = s
+        self._start_s: int = start_s
         self.scale: float = scale
         self.params: dict[str, float] = {'mu': mu, 'sigma': sigma}
     
