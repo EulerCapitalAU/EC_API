@@ -1,5 +1,5 @@
 import asyncio
-from collections import defaultdict
+from collections import defaultdict, deque
 import tomllib
 from typing import Any
 import logging
@@ -85,14 +85,16 @@ class FakeServerBrainCQG(ServerBrain):
         self.data_stream_router: StreamRouter = StreamRouter() # tick data
         self.tape_registry: dict[int, SourceTape] = defaultdict(SourceTape)
         
-        self._data_producers_registry: dict[int, asyncio.Task] = dict() # for data production
-        self._data_consumers_registry: dict[int, asyncio.Task] = dict() # for trade matching
+        self._data_producers_registry: dict[int, asyncio.Task] = defaultdict(asyncio.Task) # for data production
 
         # ----- Trade Server
-        self.trade_stream_router: StreamRouter = StreamRouter()
+        self.trade_stream_router: StreamRouter = StreamRouter() 
 
-        self.order_registry: dict[int, Any] = None # (order_id, quote)
-        self._order_matching_registry: dict[int, asyncio.Task] = dict()
+        self._trade_matchers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task) # for trade matching
+        
+        self._order_pool_registry: dict[str, deque] = defaultdict(deque)
+
+        #self.order_registry: dict[int, Any] = None # (order_id, quote)
         
     def mid(self) -> int: # message id
         self._mid += 1
@@ -255,25 +257,51 @@ class FakeServerBrainCQG(ServerBrain):
             out_queue: asyncio.Queue
         ) -> None:
         # the streaming data to a client, one loop per connection
+        contract_id = self.symbol_registry.get_contract_ids(symbol_name)
+        scale = self.tape_registry[contract_id].scale
+        
         try:
             while True:
-                tick = await stream_queue.get()
-                await out_queue.put(tick)
+                price = await stream_queue.get()
+                #!!! missing a paraser step to convert raw tick into quote format
+                parsed_tick: ServerMsg = self._parse_tick_to_server_msg(price, scale)
+                await out_queue.put(parsed_tick)
+                
         except asyncio.QueueShutDown:
             pass
         finally:
             self.data_stream_router.unsubscribe(symbol_name, stream_queue)
             
-        
+    def _parse_tick_to_server_msg(self, raw_tick, scale) -> ServerMsg:
+        #!!! fix this parsing
+        timestamp = 0
+        build_real_time_market_data_server_msg()
+        return 
     # ---------- Trade Related ----------
-    def spawn_order_matching_task(self, symbol_name:str):...
-    
-    
-    async def _matching_loop(self, stream_queue: asyncio.Queue, order):
+    def spawn_order_matcher_loop(self, symbol_name: str):
+        trade_update_queue = self.trade_stream_router.subscribe(symbol_name)
         
-        current_value = await stream_queue.get()
+    
+    async def _matcher_loop(self, symbol_name):
+        stream_queue = self.data_stream_router.subscribe(symbol_name)
+        order_queue = self._order_pool_registry[symbol_name]
         
-        ...
+        while True:
+            cur_tick = await stream_queue.get()
+            
+            # matching order.
+            n = len(order_queue)
+            
+            for _ in range(n):
+                order = order_queue.pop()
+                if self._is_marketable(order, cur_tick):
+                    await self._fill(order_queue, cur_tick)   # deliver, don't requeue
+                else:
+                    order_queue.appendleft(order)
+    
+    async def _is_maarketable(self):...
+    
+    async def _fill(self):...
     
     # ================ CQG Msg Handling ================
     # ---------------- Sessions ----------------
