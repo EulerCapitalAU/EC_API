@@ -75,6 +75,7 @@ class FakeServerBrainCQG(ServerBrain):
         
         self._mid: int = 0
         self.pong_delay: float = 2.0
+        self.wait_interval: float = 0.5
         
         # symbol management
         self.symbol_registry: SymbolRegistry = SymbolRegistry()
@@ -82,12 +83,11 @@ class FakeServerBrainCQG(ServerBrain):
         
         # ----- Data Server
         self.data_stream_router: StreamRouter = StreamRouter() # tick data
-        
         self.tape_registry: dict[int, SourceTape] = defaultdict(SourceTape)
-        self._data_producers_registry: dict[int, asyncio.Task] = dict()
-
-        # producer task publish to a stream_router
         
+        self._data_producers_registry: dict[int, asyncio.Task] = dict() # for data production
+        self._data_consumers_registry: dict[int, asyncio.Task] = dict() # for trade matching
+
         # ----- Trade Server
         self.trade_stream_router: StreamRouter = StreamRouter()
 
@@ -177,7 +177,8 @@ class FakeServerBrainCQG(ServerBrain):
                 # spawn the async task
                 # make 
             # ---- Trade handling ----
-            case "trade_subscriptions":...
+            case "trade_subscriptions":
+                ...
             
             case "order_requests":
                 if self.success_decisions.get('new_order_request'):
@@ -201,57 +202,78 @@ class FakeServerBrainCQG(ServerBrain):
                 pass
             
     # ================ Exchange's Tasks ================
-    # ---------- Data Related ----------
-    def spawn_mkt_data_stream(
-            self, contract_id:int,
-            out_queue: asyncio.Queue
-        ) -> asyncio.Queue:
-        # allow Exchange object to call this function and create a data_stream 
-        # per connection
-        stream_queue = self.data_stream_router.subscribe(contract_id)
-        stream_task = asyncio.create_task(self._mkt_data_stream_loop(stream_queue, out_queue))
-
-        return stream_queue 
-    
     def register_symbol_and_tape(
-            self, 
-            symbol_name: str, 
+            self, symbol_name: str, 
             tape_type: str, 
             tape_param: dict[str, Any]
         ) -> None:
         
         try:
+            # Setup bookkeeping
             self.symbol_registry.add_symbol(symbol_name, self._latest_contract_id)
-            self.symbol_registry.add_metadata(symbol_name, {}) # !!! fix metadata later
+            self.symbol_registry.add_metadata(symbol_name, dict()) # !!! fix metadata later
             
             self.tape_registry[self._latest_contract_id] = TAPE_MAP[tape_type](**tape_param)
             
+            # Spawn data production loops
+            self._data_producers_registry[symbol_name] = asyncio.create_task(
+                self._symbol_data_producer_loop(self._latest_contract_id)
+                )
+            
+            # Spawn data consumer loops for trade reconciliation tasks to listen to 
+            self._data_producers_registry[symbol_name] = None
+            
+            
             self._latest_contract_id +=1
+            
         except DuplicateSymbolError as e:
             logger.warning(str(e))
 
+    # ---------- Data Related ----------
+    def spawn_mkt_data_stream(
+            self, symbol_name:int,
+            out_queue: asyncio.Queue
+        ) -> tuple[asyncio.Queue, asyncio.Task]:
+        # allow Exchange object to call this function and create a data_stream 
+        # per connection. producer queue and task for the server
+        stream_queue = self.data_stream_router.subscribe(symbol_name)
+        stream_task = asyncio.create_task(
+            self._mkt_data_stream_loop(symbol_name, stream_queue, out_queue)
+            )
+        return stream_queue, stream_task 
             
     async def _symbol_data_producer_loop(self, contract_id: int) -> None:
         # produce data, publish to the stream router
-        while True:
-            for tick in self.tape_registry[contract_id].replay():            
-                await self.data_stream_router.publish(contract_id, tick)    
-        
+        symbol_name = self.symbol_registry.get_symbol_name(contract_id)
+        for tick in self.tape_registry[contract_id].replay():            
+            await self.data_stream_router.publish(symbol_name, tick)    
+            await asyncio.sleep(self.wait_interval)
+            
     async def _mkt_data_stream_loop(
-            self, contract_id: int, 
+            self, symbol_name: str, 
             stream_queue: asyncio.Queue, # assumed to be a unique queue from the stream router
             out_queue: asyncio.Queue
         ) -> None:
         # the streaming data to a client, one loop per connection
         try:
             while True:
-                tick = await stream_queue.get() #!!! change this to tape generate
+                tick = await stream_queue.get()
                 await out_queue.put(tick)
+        except asyncio.QueueShutDown:
+            pass
         finally:
-            self.data_stream_router.unsubscribe(contract_id, stream_queue)
+            self.data_stream_router.unsubscribe(symbol_name, stream_queue)
             
         
     # ---------- Trade Related ----------
+    def spawn_order_matching_task(self, symbol_name:str):...
+    
+    
+    async def _matching_loop(self, stream_queue: asyncio.Queue, order):
+        
+        current_value = await stream_queue.get()
+        
+        ...
     
     # ================ CQG Msg Handling ================
     # ---------------- Sessions ----------------
@@ -288,9 +310,6 @@ class FakeServerBrainCQG(ServerBrain):
                     res = LOff.LogoffReason.LOGOFF_REASON_BY_REQUEST
                     )
                 return server_msg
-        return
-
-            #await self.transport.in_q.put(server_msg)
             
     async def _restore_response(self, client_msg: ClientMsg) -> ServerMsg | None:
         if self.success_decisions.get("restore") is not None:
@@ -299,7 +318,6 @@ class FakeServerBrainCQG(ServerBrain):
                     ServerMsg()                    
                     )
                 return server_msg
-        return
         
     async def _ping_response(self, client_msg: ClientMsg) -> ServerMsg | None:
         return build_ping_server_msg(ServerMsg(), token= str(self.mid))
@@ -349,29 +367,31 @@ class FakeServerBrainCQG(ServerBrain):
         #await self.transport.in_q.put(sym_rp)
         
     # ---------------- Realtime Market ----------------
-    async def create_data_stream(self, contract_id: int) -> asyncio.Queue[Any]:
-        try:
-            seed, s, scale, mu, sigma = None
-    
-            gbm_tape = GBMTape(seed, s, scale, mu, sigma)
-            self.tape_registry[contract_id] = gbm_tape
-            self.producers_registry[contract_id] = asyncio.create_task(
-                self.stream_producer_task(contract_id, gbm_tape)
-                )
-            #asyncio.create_task(self.stream_consumer_send_task(contract_id))
-            return self.data_stream_router.subscribe(contract_id)
-        finally:
-            return
-    
-    async def _stream_producer_task(self, contract_id:int, tape: SourceTape):
-        # read tape, put the data into the stream queue (_subs)
-        for tick in tape.replay():
-            await self.router.publish(contract_id, tick)
-            await asyncio.sleep(self.interval)                 # <-- yields control here
-            if contract_id not in self.router._subs:      # checked AFTER an await
-                break
-        del self._producers_registry[contract_id]
-
+# =============================================================================
+#     async def create_data_stream(self, contract_id: int) -> asyncio.Queue[Any]:
+#         try:
+#             seed, s, scale, mu, sigma = None
+#     
+#             gbm_tape = GBMTape(seed, s, scale, mu, sigma)
+#             self.tape_registry[contract_id] = gbm_tape
+#             self.producers_registry[contract_id] = asyncio.create_task(
+#                 self.stream_producer_task(contract_id, gbm_tape)
+#                 )
+#             #asyncio.create_task(self.stream_consumer_send_task(contract_id))
+#             return self.data_stream_router.subscribe(contract_id)
+#         finally:
+#             return
+#     
+#     async def _stream_producer_task(self, contract_id:int, tape: SourceTape):
+#         # read tape, put the data into the stream queue 
+#         for tick in tape.replay():
+#             await self.router.publish(contract_id, tick)
+#             await asyncio.sleep(self.interval)                 # <-- yields control here
+#             if contract_id not in self.router._subs:      # checked AFTER an await
+#                 break
+#         del self._producers_registry[contract_id]
+# 
+# =============================================================================
 
     async def streaming_data_handle(self, client_msg: ClientMsg):
         if self.success_decisions["market_data_subscriptions"]:
