@@ -1,0 +1,39 @@
+[allowed_symbols.CLE]
+tape_type = "GBM"
+seed = 1001 
+start_s =  8167
+scale = 0.01
+mu = 0.0
+sigma = 70.0
+
+[allowed_symbols.HOE]
+tape_type = "GBM"
+seed = 1001 
+start_s =  33693
+scale = 0.0001
+mu = 0.0
+sigma = 700.0
+
+[allowed_symbols.RBE]
+tape_type = "GBM"
+seed = 1001 
+start_s = 24813
+scale = 0.0001
+mu = 0.0 
+sigma = 700.0
+
+[allowed_symbols.QO]
+tape_type = "GBM"
+seed = 1001 
+start_s =  8987
+scale = 0.01
+mu = 0.0
+sigma = 70.0
+
+[allowed_symbols.QP]
+tape_type = "GBM"
+seed = 1001 
+start_s =  101575 
+scale = 0.01
+mu = 0.0
+sigma = 70.0
