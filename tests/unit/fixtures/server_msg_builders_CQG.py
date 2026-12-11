@@ -477,7 +477,7 @@ from google.protobuf.descriptor import FieldDescriptor
     
 def make_quote(
         q_type: int,
-        scaled_price: int | None = None,
+        scaled_price: int,
         quote_utc_time: int| None = None,
         volume: int | None = None,
         indicators: list[int] | None = None,

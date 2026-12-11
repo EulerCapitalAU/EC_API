@@ -8,8 +8,12 @@ from EC_API.channel.base import Channel
 from EC_API.transport.routers import StreamRouter
 from tests.servers.tape import SourceTape, GBMTape
 from tests.servers.ws_server_base import WSserver
-from tests.servers.brains import ServerBrain
-from tests.servers.cqg.server_brain import FakeServerBrainCQG, TAPE_MAP
+from tests.servers.brains import ServerBrain 
+from tests.servers.cqg.server_brain import (
+    FakeServerBrainCQG, 
+    TAPE_MAP, 
+    is_mkt_data_sub_success                                       
+   )
 
 class MsgFormatterCQG:
     def __init__(self):...
@@ -198,13 +202,17 @@ class FakeExchangeServerCQG:
                await out_queue.put(server_msg)
                
                # Check for market_subscription               
-               if server_msg.market_subscription is not None:
+               if server_msg.market_data_subscription_statuses is not None:
+                   # Spawn mkt data stream task
                    # check if the message is a confirmation of mkt data sub
-                   symbol_name = ""
-                   # !!! make metda_data (implement later) 
-                   stream_queue, stream_task = self.brain.spawn_mkt_data_stream(symbol_name, out_queue)
-
-                   self.data_stream_registry[symbol_name] = stream_task
+                   if is_mkt_data_sub_success(server_msg):
+                       contract_id = server_msg.market_data_subscription_statuses.contract_id
+                       symbol_name = self.brain.symbol_registry.get_symbol_name(contract_id)
+                       
+                       # !!! make metda_data (implement later) 
+                       stream_queue, stream_task = self.brain.spawn_mkt_data_stream(symbol_name, out_queue)
+    
+                       self.data_stream_registry[symbol_name] = stream_task
                    
             except asyncio.QueueShutDown:
                 break

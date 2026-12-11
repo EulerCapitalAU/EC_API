@@ -1,11 +1,15 @@
 import asyncio
 from collections import defaultdict, deque
+from datetime import datetime
 import tomllib
-from typing import Any
+import random
+from typing import Any, Optional
 import logging
 
 from EC_API.ext.WebAPI.webapi_2_pb2 import ServerMsg, ClientMsg
 from EC_API.ext.WebAPI.market_data_2_pb2 import MarketDataSubscription as MktDSub
+from EC_API.ext.WebAPI.market_data_2_pb2 import MarketDataSubscriptionStatus as MktDSubStatus
+from EC_API.ext.WebAPI.market_data_2_pb2 import Quote
 from EC_API.ext.common.shared_1_pb2 import OrderStatus
 from EC_API.ext.WebAPI.user_session_2_pb2 import LogonResult as LgRes
 from EC_API.ext.WebAPI.user_session_2_pb2 import RestoreOrJoinSessionResult as RstJoinSessRes
@@ -18,7 +22,12 @@ from EC_API.utility.error_handlers import toml_loader_error_handler
 from EC_API.exceptions import (
     ConfigInputError, 
     ConfigFormatError, 
-    DuplicateSymbolError
+    DuplicateSymbolError,
+    MaxSymbolsExceededError,
+    MaxSubscribersExceededError,
+    SymbolNotInRegistryError,
+    UnknownSubscriptionError, 
+    SubscriptionQueueMismatchError
     )
 from tests.unit.fixtures.server_msg_builders_CQG import (
     # --- Session + Metadatat
@@ -31,6 +40,7 @@ from tests.unit.fixtures.server_msg_builders_CQG import (
     # ---- market data
     build_market_data_subscription_statuses_server_msg,
     build_real_time_market_data_server_msg,
+    build_real_time_market_data_flexible_quotes,
     # --- Trade
     build_trade_subscription_statuses_server_msg,
     build_trade_snapshot_completions_server_msg,
@@ -61,6 +71,9 @@ TAPE_FORMAT = {
 def client_msg_type(client_msg: ClientMsg) -> list[str]:
     return [fd.name for fd, val in client_msg.ListFields()]
 
+def is_mkt_data_sub_success(server_msg: ServerMsg) -> bool:
+    return server_msg.market_data_subscription_statuses.status_code == MktDSubStatus.StatusCode.STATUS_CODE_SUCCESS
+
 class FakeServerBrainCQG(ServerBrain):
     def __init__(
             self, 
@@ -73,7 +86,6 @@ class FakeServerBrainCQG(ServerBrain):
         self.success_decisions = success_decisions # Determine if a response return success or not
         self.extra_instructions = extra_instructions
         
-        self._mid: int = 0
         self.pong_delay: float = 2.0
         self.wait_interval: float = 0.5
         
@@ -81,13 +93,13 @@ class FakeServerBrainCQG(ServerBrain):
         self.symbol_registry: SymbolRegistry = SymbolRegistry()
         self._latest_contract_id: int = 0
         
-        # ----- Data Server
+        # ----- Data Server -----
         self.data_stream_router: StreamRouter = StreamRouter() # tick data
         self.tape_registry: dict[int, SourceTape] = defaultdict(SourceTape)
-        
-        self._data_producers_registry: dict[int, asyncio.Task] = defaultdict(asyncio.Task) # for data production
+        self._vol_rng: random.Random = random.Random(1001)
 
-        # ----- Trade Server
+        self._data_producers_registry: dict[int, asyncio.Task] = defaultdict(asyncio.Task) # for data production
+        # ----- Trade Server -----
         self.trade_stream_router: StreamRouter = StreamRouter() 
 
         self._trade_matchers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task) # for trade matching
@@ -95,7 +107,9 @@ class FakeServerBrainCQG(ServerBrain):
         self._order_pool_registry: dict[str, deque] = defaultdict(deque)
 
         #self.order_registry: dict[int, Any] = None # (order_id, quote)
-        
+        # ----- CQG message param -----
+        self._mid: int = 0
+
     def mid(self) -> int: # message id
         self._mid += 1
         if self._mid > 2_000_000_000:  # Hard limit set by CQG
@@ -105,6 +119,8 @@ class FakeServerBrainCQG(ServerBrain):
     def latest_contract_id(self) -> int:
         return self._latest_contract_id
     
+    def next_volume(self, alpha: float, beta: float) -> int:
+        return max(1, round(self._vol_rng.gammavariate(alpha, beta)))
     #-------- Configs
     def load_toml(self, path: str) -> None:
         # This server omit the symbol resolution of translating 
@@ -225,7 +241,6 @@ class FakeServerBrainCQG(ServerBrain):
             # Spawn data consumer loops for trade reconciliation tasks to listen to 
             self._data_producers_registry[symbol_name] = None
             
-            
             self._latest_contract_id +=1
             
         except DuplicateSymbolError as e:
@@ -235,73 +250,131 @@ class FakeServerBrainCQG(ServerBrain):
     def spawn_mkt_data_stream(
             self, symbol_name:int,
             out_queue: asyncio.Queue
-        ) -> tuple[asyncio.Queue, asyncio.Task]:
+        ) -> Optional[tuple[asyncio.Queue, asyncio.Task]]:
         # allow Exchange object to call this function and create a data_stream 
         # per connection. producer queue and task for the server
-        stream_queue = self.data_stream_router.subscribe(symbol_name)
-        stream_task = asyncio.create_task(
-            self._mkt_data_stream_loop(symbol_name, stream_queue, out_queue)
-            )
-        return stream_queue, stream_task 
+        
+        try:
+            stream_queue = self.data_stream_router.subscribe(symbol_name)
+            stream_task = asyncio.create_task(
+                self._mkt_data_stream_loop(symbol_name, stream_queue, out_queue)
+                )
+            return stream_queue, stream_task 
+
+        except (MaxSubscribersExceededError, MaxSymbolsExceededError) as e:
+            logger.warning(str(e))
             
     async def _symbol_data_producer_loop(self, contract_id: int) -> None:
         # produce data, publish to the stream router
-        symbol_name = self.symbol_registry.get_symbol_name(contract_id)
-        for tick in self.tape_registry[contract_id].replay():            
-            await self.data_stream_router.publish(symbol_name, tick)    
-            await asyncio.sleep(self.wait_interval)
+        try:
+            symbol_name = self.symbol_registry.get_symbol_name(contract_id)
+            for tick in self.tape_registry[contract_id].replay():            
+                await self.data_stream_router.publish(symbol_name, tick)    
+                await asyncio.sleep(self.wait_interval)
+        except SymbolNotInRegistryError as e:
+            logger.warning(str(e))
             
     async def _mkt_data_stream_loop(
             self, symbol_name: str, 
             stream_queue: asyncio.Queue, # assumed to be a unique queue from the stream router
             out_queue: asyncio.Queue
         ) -> None:
-        # the streaming data to a client, one loop per connection
-        contract_id = self.symbol_registry.get_contract_ids(symbol_name)
-        scale = self.tape_registry[contract_id].scale
         
         try:
+            # the streaming data to a client, one loop per connection
+            contract_id = self.symbol_registry.get_contract_ids(symbol_name)
+            scale = self.tape_registry[contract_id].scale
+
+            prev_price: int = 0
             while True:
                 price = await stream_queue.get()
-                #!!! missing a paraser step to convert raw tick into quote format
-                parsed_tick: ServerMsg = self._parse_tick_to_server_msg(price, scale)
-                await out_queue.put(parsed_tick)
                 
+                #!!! missing a paraser step to convert raw tick into quote format
+                parsed_tick: ServerMsg = self._parse_tick_to_server_msg(contract_id, price, prev_price, scale)
+                await out_queue.put(parsed_tick)
+                prev_price = price
+                
+        except SymbolNotInRegistryError as e:
+            logger.warning(str(e))
+            
         except asyncio.QueueShutDown:
             pass
+        
         finally:
-            self.data_stream_router.unsubscribe(symbol_name, stream_queue)
-            
-    def _parse_tick_to_server_msg(self, raw_tick, scale) -> ServerMsg:
-        #!!! fix this parsing
-        timestamp = 0
-        build_real_time_market_data_server_msg()
-        return 
+            try:
+                self.data_stream_router.unsubscribe(symbol_name, stream_queue)
+            except (UnknownSubscriptionError, SubscriptionQueueMismatchError) as e:
+                logger.warning(str(e))
+                
+    def _parse_tick_to_server_msg(self, contract_id: int, price:int, prev_price, scale:float) -> ServerMsg:
+        #!!! None of the market data is snapshots
+        
+        # Here, we make the assumption that we are only parsing somple trade quotes
+        # In RealTimeMarketData, we ignored the fields of:
+        #   corrections, collapsing_level, detailed_dom, requests_for_quotation, 
+        #   market_values
+        # In Quote, we ignored the fields of:
+        #   scaled_source_price, price_yield, indicators, sales_condition, 
+        #   trade_attributes, scaled_currency_rate_price, scaled_premium.
+        # For DOM level of granularity, a seperate parser and setup are needed 
+        timestamp = int(datetime.now().timestamp())
+        quote_params = [
+            {"q_type": Quote.Type.TYPE_TRADE,
+             "scaled_price": price,
+             "quote_utc_time": timestamp,
+             "volume": self.next_volume(2,2.5),
+             #"indicators": list[int] | None = None,
+             "sales_condition": Quote.SalesCondition.SALES_CONDITION_BUY_SIDE_AGGRESSOR if price > prev_price\
+                                else Quote.SalesCondition.SALES_CONDITION_SELL_SIDE_AGGRESSOR
+             }
+            ]
+        
+        server_msg = build_real_time_market_data_flexible_quotes(
+            ServerMsg(), contract_id, quote_params
+            )
+        return server_msg
+    
     # ---------- Trade Related ----------
     def spawn_order_matcher_loop(self, symbol_name: str):
-        trade_update_queue = self.trade_stream_router.subscribe(symbol_name)
-        
-    
-    async def _matcher_loop(self, symbol_name):
-        stream_queue = self.data_stream_router.subscribe(symbol_name)
-        order_queue = self._order_pool_registry[symbol_name]
-        
-        while True:
-            cur_tick = await stream_queue.get()
+        try: 
+            trade_update_queue = self.trade_stream_router.subscribe(symbol_name)
             
-            # matching order.
-            n = len(order_queue)
+            # one matcher task per symbol            
+            self._trade_matchers_registry[symbol_name] = asyncio.create_task(
+                self._matcher_loop(symbol_name)
+                )
+            return trade_update_queue
             
-            for _ in range(n):
-                order = order_queue.pop()
-                if self._is_marketable(order, cur_tick):
-                    await self._fill(order_queue, cur_tick)   # deliver, don't requeue
-                else:
-                    order_queue.appendleft(order)
+        except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
+            logger.warning(str(e))
     
-    async def _is_maarketable(self):...
+    async def _matcher_loop(self, symbol_name, trade_update_queue):
+        try:
+            #stream_queue = self.data_stream_router.subscribe(symbol_name)
+            order_queue = self._order_pool_registry[symbol_name]
+            
+            while True:
+                cur_tick = await stream_queue.get()
+                
+                # matching order.
+                n = len(order_queue)
+                
+                for _ in range(n):
+                    order = order_queue.pop()
+                    if self._is_marketable(order, cur_tick):
+                        await self._fill(order_queue, cur_tick)   # deliver, don't requeue
+                    else:
+                        order_queue.appendleft(order)
+        except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
+            logger.warning(str(e))
+
+    async def _is_marketable(self):
+        # check if the sitting order is triggered 
+        ...
     
-    async def _fill(self):...
+    async def _fill(self):
+        # Choose how to fill the order.
+        ...
     
     # ================ CQG Msg Handling ================
     # ---------------- Sessions ----------------
@@ -319,10 +392,6 @@ class FakeServerBrainCQG(ServerBrain):
                     res_code = LgRes.ResultCode.RESULT_CODE_FAILURE
                     )
                 return server_msg
-        return
-
-            #await self.transport.in_q.put(server_msg)
-        
 
     async def _logoff_response(self, client_msg: ClientMsg) -> ServerMsg | None:
         if self.success_decisions.get("logoff") is not None:
@@ -392,52 +461,8 @@ class FakeServerBrainCQG(ServerBrain):
                     )
                 return sym_rp
         return
-        #await self.transport.in_q.put(sym_rp)
         
     # ---------------- Realtime Market ----------------
-# =============================================================================
-#     async def create_data_stream(self, contract_id: int) -> asyncio.Queue[Any]:
-#         try:
-#             seed, s, scale, mu, sigma = None
-#     
-#             gbm_tape = GBMTape(seed, s, scale, mu, sigma)
-#             self.tape_registry[contract_id] = gbm_tape
-#             self.producers_registry[contract_id] = asyncio.create_task(
-#                 self.stream_producer_task(contract_id, gbm_tape)
-#                 )
-#             #asyncio.create_task(self.stream_consumer_send_task(contract_id))
-#             return self.data_stream_router.subscribe(contract_id)
-#         finally:
-#             return
-#     
-#     async def _stream_producer_task(self, contract_id:int, tape: SourceTape):
-#         # read tape, put the data into the stream queue 
-#         for tick in tape.replay():
-#             await self.router.publish(contract_id, tick)
-#             await asyncio.sleep(self.interval)                 # <-- yields control here
-#             if contract_id not in self.router._subs:      # checked AFTER an await
-#                 break
-#         del self._producers_registry[contract_id]
-# 
-# =============================================================================
-
-    async def streaming_data_handle(self, client_msg: ClientMsg):
-        if self.success_decisions["market_data_subscriptions"]:
-            for i in range(len(client_msg.market_data_subscriptions)):
-                contract_id = client_msg.market_data_subscriptions[i].contract_id
-                
-                q = await self.create_data_stream(contract_id)
-                
-                # first send the status response, then send a stream of data
-                status_response = await self._mkt_data_status_response(client_msg)
-                self.data_server_out_queue.put_nowait(status_response)
-                
-                # handback an async generator to caller
-            
-            # return 
-        else:
-            ...
-        
     async def _mkt_data_status_response(self, client_msg: ClientMsg) -> ServerMsg | None:
         if self.success_decisions.get("market_data_subscriptions") is not None:
             if self.success_decisions["market_data_subscriptions"]:
@@ -459,15 +484,17 @@ class FakeServerBrainCQG(ServerBrain):
                     return mkt_status
         return
     
-    async def _mkt_data_stream_responses(self, client_msg: ClientMsg):
-        for mkt_sub in client_msg.market_data_subscriptions:
-            server_msg = build_real_time_market_data_server_msg(
-                ServerMsg(),
-                contract_id = mkt_sub.contract_id
-                )
-            
-            #await self.transport.in_q.put(server_msg)
-            
+# =============================================================================
+#     async def _mkt_data_stream_responses(self, client_msg: ClientMsg):
+#         for mkt_sub in client_msg.market_data_subscriptions:
+#             server_msg = build_real_time_market_data_server_msg(
+#                 ServerMsg(),
+#                 contract_id = mkt_sub.contract_id
+#                 )
+#             
+#             #await self.transport.in_q.put(server_msg)
+#             
+# =============================================================================
     async def _unsubscribe_mkt_data_response(self, client_msg: ClientMsg) -> ServerMsg | None:
         if self.success_decisions.get("unsubscribe_mkt_data") is not None:
             ...
@@ -581,7 +608,6 @@ class FakeServerBrainCQG(ServerBrain):
                     chain_order_id = ore.activate_order.order_id+"chain",
                     account_id = ore.activate_order.account_id
                     )
-            await self.transport.in_q.put(server_msg)
         
     async def _cancelall_order_request_response(self, client_msg: ClientMsg):
         
@@ -602,7 +628,6 @@ class FakeServerBrainCQG(ServerBrain):
                     ServerMsg(),
                     request_id = ore.request_id
                     )
-            await self.transport.in_q.put(server_msg)
 
         
     async def _liquidateall_order_request_response(self, client_msg: ClientMsg):
@@ -624,7 +649,6 @@ class FakeServerBrainCQG(ServerBrain):
                     ServerMsg(),
                     request_id = ore.request_id
                     )
-            await self.transport.in_q.put(server_msg)
 
         
     async def _goflat_order_request_response(self, client_msg: ClientMsg):
@@ -648,4 +672,3 @@ class FakeServerBrainCQG(ServerBrain):
                     account_id = ore.go_flat.account_ids[0]
                     )
                 
-            await self.transport.in_q.put(server_msg)
