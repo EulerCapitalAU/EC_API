@@ -10,6 +10,7 @@ from typing import Any
 from datetime import datetime, timezone
 from EC_API.ext.WebAPI.webapi_2_pb2 import ServerMsg
 from EC_API.ext.common.shared_1_pb2 import OrderStatus, TransactionStatus
+
 from EC_API.ext.WebAPI.user_session_2_pb2 import LogonResult as LgRes
 from EC_API.ext.WebAPI.user_session_2_pb2 import RestoreOrJoinSessionResult as RstJoinSessRes
 from EC_API.ext.WebAPI.user_session_2_pb2 import LoggedOff as LgOff
@@ -18,12 +19,15 @@ from EC_API.ext.WebAPI.trade_routing_2_pb2 import TradeSubscription as TrsSub
 from EC_API.ext.WebAPI.trade_routing_2_pb2 import TradeSubscriptionStatus as TrdSubStatus
 from EC_API.ext.WebAPI.order_2_pb2 import Order as Ord
 from EC_API.ext.WebAPI.order_2_pb2 import GoFlatStatus as GFltStatus
+from EC_API.ext.WebAPI.market_data_2_pb2 import RealTimeMarketData, MarketState
 from EC_API.ext.WebAPI.market_data_2_pb2 import MarketDataSubscriptionStatus as MktDSubStatus
 from EC_API.ext.WebAPI.market_data_2_pb2 import MarketDataSubscription as MktDSub
 from EC_API.ext.WebAPI.market_data_2_pb2 import Quote, TradingState
 from EC_API.ext.WebAPI.historical_2_pb2 import TimeAndSalesReport as TSrRep
 from EC_API.ext.WebAPI.historical_2_pb2 import BarReportStatusCode as BarRpStatusCode
 from EC_API.ext.WebAPI.historical_2_pb2 import VolumeProfileReport as VolPrfRep
+
+from EC_API.utility.base import to_significand_sint64_exponent_sint32
 ### ---- Connection ----
 # (1) logon_result (v)
 # (2) restore_or_join_session_result (v)
@@ -470,41 +474,39 @@ def build_market_data_subscription_statuses_server_msg(
     return server_msg
 #--------
 from google.protobuf.descriptor import FieldDescriptor
+    
+def make_quote(
+        q_type: int,
+        scaled_price: int | None = None,
+        quote_utc_time: int| None = None,
+        volume: int | None = None,
+        indicators: list[int] | None = None,
+        sales_condition: int | None = None
+    ) -> Quote:
+    quote = Quote()
+    quote.type = q_type #Quote.Type.TYPE_TRADE
+    quote.scaled_price = scaled_price
+
+    quote.quote_utc_time = quote_utc_time if quote_utc_time is not None else int(datetime.now().timestamp())
+        
+    if volume is not None:
+        quote.volume.significand = to_significand_sint64_exponent_sint32(volume)[0]
+        quote.volume.exponent = to_significand_sint64_exponent_sint32(volume)[1]
+    if indicators is not None:
+        quote.indicators.extend(indicators)   
+    if sales_condition is not None:
+        quote.sales_condition = sales_condition
+    return quote
+    
 def build_real_time_market_data_flexible_quotes(
-        server_msg: ServerMsg,
-        contract_id: int,
-        in_array: list[dict[Any]] # A list of parameters to be packed in Server Message
+        server_msg: ServerMsg, contract_id: int,
+        quote_params: list[dict[str, Any]]
     ) -> ServerMsg:
+    
     real_time_market_data = server_msg.real_time_market_data.add()
     real_time_market_data.contract_id = contract_id
-    
-    def set_attr(obj, name: str, val: Any) -> None:
-        if val is None:
-            return 
-        fd = obj.DESCRIPTOR.fields_by_name[name]
-        if fd.label == FieldDescriptor.LABEL_REPEATED:
-            getattr(obj, name).extend(val if isinstance(val, list) else [val])
-        else:
-            setattr(obj, name, val)
-
-    for para in in_array:
-        quotes = real_time_market_data.quotes.add()
-        quotes.quote_utc_time = int(datetime.now().timestamp())
-        
-        set_attr(quotes, para.get('q_type')) #Quote.Type.TYPE_TRADE
-        set_attr(quotes, 'q_scaled_price', para)
-        set_attr(quotes, 'q_scaled_source_price', para)
-        set_attr(quotes, 'q_price_yield', para)
-        set_attr(quotes, 'q_volume_significand', para)
-        set_attr(quotes, 'q_volume_exponent', para)
-        
-        set_attr(quotes, 'q_indicators', quotes.indicators)
-        set_attr(quotes, 'q_sales_condition', quotes.sales_condition)
-        set_attr(quotes, 'q_scaled_currency_rate_price', quotes.scaled_currency_rate_price)
-        set_attr(quotes, 'q_scaled_premium', quotes.scaled_premium)
+    real_time_market_data.quotes.extend(make_quote(**q_param) for q_param in quote_params)
     return server_msg
-    
-    
 # -------
 
 def build_simple_real_time_market_data_only_1quote_server_msg(
