@@ -23,12 +23,16 @@ class WSserver:
         else:
             return None
     
-    async def start(self): 
+    async def start(self) -> None: 
         self._server = await serve(self.handler, self.host, self.port)
 
-    async def stop(self):
+    async def stop(self) -> None:
         self._server.close()
         await self._server.wait_closed()
+        
+    async def run(self) -> None:
+        await self._server.serve_forever()
+
         
 # =============================================================================
 #     - socket() — create the socket

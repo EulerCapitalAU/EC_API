@@ -72,7 +72,7 @@ def client_msg_type(client_msg: ClientMsg) -> list[str]:
     return [fd.name for fd, val in client_msg.ListFields()]
 
 def is_mkt_data_sub_success(server_msg: ServerMsg) -> bool:
-    return server_msg.market_data_subscription_statuses.status_code == MktDSubStatus.StatusCode.STATUS_CODE_SUCCESS
+    return server_msg.market_data_subscription_statuses[0].status_code == MktDSubStatus.StatusCode.STATUS_CODE_SUCCESS
 
 class FakeServerBrainCQG(ServerBrain):
     def __init__(
@@ -121,6 +121,7 @@ class FakeServerBrainCQG(ServerBrain):
     
     def next_volume(self, alpha: float, beta: float) -> int:
         return max(1, round(self._vol_rng.gammavariate(alpha, beta)))
+    
     #-------- Configs
     def load_toml(self, path: str) -> None:
         # This server omit the symbol resolution of translating 
@@ -174,29 +175,19 @@ class FakeServerBrainCQG(ServerBrain):
             
             case "ping":
                 return await self._pong_response(msg)
-            
-            case "pong":
-                return 
-            
+                        
             # ---- Metadata ----
             case "information_requests": 
                 return await self._sym_res_response(msg, **kwargs)
                  
             # ---- Realtime Data ----
-            # !!! wip
             case "market_data_subscriptions":
                 # two branches, sub/unsubs
-                #await self._mkt_data_status_response(msg)
-                #count = 0
-                #while not self.conn._stop_evt():
-                #######
-                return await self.streaming_data_handle(msg)
-                
-                # spawn the async task
-                # make 
+                return await self._mkt_data_status_response(msg)
+
             # ---- Trade handling ----
             case "trade_subscriptions":
-                ...
+                return 
             
             case "order_requests":
                 if self.success_decisions.get('new_order_request'):
@@ -238,8 +229,10 @@ class FakeServerBrainCQG(ServerBrain):
                 self._symbol_data_producer_loop(self._latest_contract_id)
                 )
             
-            # Spawn data consumer loops for trade reconciliation tasks to listen to 
-            self._data_producers_registry[symbol_name] = None
+            # Spawn data consumer loops for trade matcher tasks to listen to 
+            self._trade_matchers_registry[symbol_name] = asyncio.create_task(
+                self._matcher_loop(symbol_name) #!!!
+                )
             
             self._latest_contract_id +=1
             
@@ -250,7 +243,7 @@ class FakeServerBrainCQG(ServerBrain):
     def spawn_mkt_data_stream(
             self, symbol_name:int,
             out_queue: asyncio.Queue
-        ) -> Optional[tuple[asyncio.Queue, asyncio.Task]]:
+        ) -> Optional[tuple[asyncio.Queue|None, asyncio.Task|None]]:
         # allow Exchange object to call this function and create a data_stream 
         # per connection. producer queue and task for the server
         
@@ -263,7 +256,8 @@ class FakeServerBrainCQG(ServerBrain):
 
         except (MaxSubscribersExceededError, MaxSymbolsExceededError) as e:
             logger.warning(str(e))
-            
+            return None, None
+        
     async def _symbol_data_producer_loop(self, contract_id: int) -> None:
         # produce data, publish to the stream router
         try:
@@ -307,8 +301,8 @@ class FakeServerBrainCQG(ServerBrain):
                 logger.warning(str(e))
                 
     def _parse_tick_to_server_msg(self, contract_id: int, price:int, prev_price, scale:float) -> ServerMsg:
-        #!!! None of the market data is snapshots
-        
+        #!!! None of the market data is snapshots, we aim to simulate one quote per server_msg only
+        # ---------------------------------------------------
         # Here, we make the assumption that we are only parsing somple trade quotes
         # In RealTimeMarketData, we ignored the fields of:
         #   corrections, collapsing_level, detailed_dom, requests_for_quotation, 
@@ -335,7 +329,7 @@ class FakeServerBrainCQG(ServerBrain):
         return server_msg
     
     # ---------- Trade Related ----------
-    def spawn_order_matcher_loop(self, symbol_name: str):
+    def spawn_order_update_loop(self, symbol_name: str):
         try: 
             trade_update_queue = self.trade_stream_router.subscribe(symbol_name)
             
@@ -348,9 +342,9 @@ class FakeServerBrainCQG(ServerBrain):
         except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
             logger.warning(str(e))
     
-    async def _matcher_loop(self, symbol_name, trade_update_queue):
+    async def _matcher_loop(self, symbol_name):
         try:
-            #stream_queue = self.data_stream_router.subscribe(symbol_name)
+            stream_queue = self.data_stream_router.subscribe(symbol_name)
             order_queue = self._order_pool_registry[symbol_name]
             
             while True:
@@ -373,7 +367,7 @@ class FakeServerBrainCQG(ServerBrain):
         ...
     
     async def _fill(self):
-        # Choose how to fill the order.
+        # Choose how to fill the order. publoish to trade update queue
         ...
     
     # ================ CQG Msg Handling ================
@@ -484,17 +478,6 @@ class FakeServerBrainCQG(ServerBrain):
                     return mkt_status
         return
     
-# =============================================================================
-#     async def _mkt_data_stream_responses(self, client_msg: ClientMsg):
-#         for mkt_sub in client_msg.market_data_subscriptions:
-#             server_msg = build_real_time_market_data_server_msg(
-#                 ServerMsg(),
-#                 contract_id = mkt_sub.contract_id
-#                 )
-#             
-#             #await self.transport.in_q.put(server_msg)
-#             
-# =============================================================================
     async def _unsubscribe_mkt_data_response(self, client_msg: ClientMsg) -> ServerMsg | None:
         if self.success_decisions.get("unsubscribe_mkt_data") is not None:
             ...
