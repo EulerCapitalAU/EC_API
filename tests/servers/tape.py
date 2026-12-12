@@ -10,7 +10,11 @@ class SourceTape(Protocol):
 
 class GBMTape(SourceTape):
     # Geometric Brownian Motion
-    def __init__(self, seed: int, start_s: int, scale: float, mu: float, sigma:float):
+    def __init__(
+            self, seed: int, start_s: int, 
+            scale: float, mu: float, sigma: float, 
+            force_positive: bool = True    
+        ):
         self._seed: int = seed
         self._start_s: int = start_s
         self.scale: float = scale
@@ -18,12 +22,17 @@ class GBMTape(SourceTape):
     
         self.R = random.Random(self._seed)
         
+        self._force_positive: bool = force_positive
+        
     def _next_num(self, s_t) -> float:
         # \(dS(t)=\mu S(t)\,dt+\sigma S(t)\,dW(t)\)
         # the close form solution
         dt = 1   
         Z = self.R.gauss(0,1)
         s_t *= math.exp((self.params['mu'] - 0.5*self.params['sigma']**2)*dt + self.params['sigma']*math.sqrt(dt)*Z)
+        
+        if self._force_positive:
+            return min(max(s_t, 1e-6), 1e12)
         return s_t
    
     def update_params(self, new_mu: float, new_sigma:float) -> None:
