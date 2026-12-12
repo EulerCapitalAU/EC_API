@@ -1,8 +1,11 @@
 import asyncio
+import functools
 from typing import Optional, Literal, AsyncIterator, Any
 from collections import defaultdict
+
 import websockets
 from websockets.asyncio.server import ServerConnection, OPEN
+
 from EC_API.ext.WebAPI.webapi_2_pb2 import ServerMsg, ClientMsg
 from EC_API.channel.base import Channel
 from EC_API.transport.routers import StreamRouter
@@ -12,7 +15,9 @@ from tests.servers.brains import ServerBrain
 from tests.servers.cqg.server_brain import (
     FakeServerBrainCQG, 
     TAPE_MAP, 
-    is_mkt_data_sub_success                                       
+    is_mkt_data_sub_success,
+    is_mkt_data_trade_tick_sub_msg,
+    is_mkt_data_unsub_msg                           
    )
 
 class MsgFormatterCQG:
@@ -56,16 +61,11 @@ class FakeExchangeServerCQG:
 
         # -------- Async tasks --------
         # symbol_name -> Task
-        self._data_stream_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task)
-        self._trade_producers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task)
-        
-        #self._data_stream_queues: dict[str]
-        
+        #self._data_stream_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task)
+        #self._trade_update_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task)
+                
         #self._data_consumers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task)
         #self._trade_consumers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task)
-
-        #self.data_tg: asyncio.TaskGroup = asyncio.TaskGroup()
-        #self.trade_tg: asyncio.TaskGroup = asyncio.TaskGroup()
         
         # -------- Async Event --------
         self._wait_interval: float = 0.5 # seconds
@@ -95,6 +95,8 @@ class FakeExchangeServerCQG:
     # -------- Websocket related functions --------
     async def data_handler(self, conn: ServerConnection) -> None:
         in_queue, out_queue = asyncio.Queue(), asyncio.Queue()
+        _data_stream_registry: dict[str, asyncio.Task] = dict()
+
         
         recv_task = asyncio.create_task(
             self._server_recv_loop(conn, in_queue)
@@ -103,7 +105,7 @@ class FakeExchangeServerCQG:
             self._server_send_loop(conn, out_queue)
             )
         brain_task = asyncio.create_task(
-            self._data_server_brain_loop(in_queue, out_queue)
+            self._data_server_brain_loop(in_queue, out_queue, _data_stream_registry)
             )
         core_tasks = {recv_task, send_task, brain_task}
         try:
@@ -120,11 +122,14 @@ class FakeExchangeServerCQG:
                     raise exc
                 
         finally:
+            for task in _data_stream_registry.values():
+                task.cancel()
             del self._data_connections[conn]
             
     async def trade_handler(self, conn:ServerConnection):        
         in_queue, out_queue = asyncio.Queue(), asyncio.Queue()
-        
+        _trade_update_registry: dict[str, asyncio.Task] = dict()
+
         recv_task = asyncio.create_task(
             self._server_recv_loop(conn, in_queue)
             )
@@ -132,7 +137,7 @@ class FakeExchangeServerCQG:
             self._server_send_loop(conn, out_queue)
             )
         brain_task = asyncio.create_task(
-            self._trade_server_brain_loop(in_queue, out_queue)
+            self._trade_server_brain_loop(in_queue, out_queue, _trade_update_registry, conn)
             )
         core_tasks = {recv_task, send_task, brain_task}
 
@@ -150,6 +155,8 @@ class FakeExchangeServerCQG:
                     raise exc
 
         finally:
+            for task in self._trade_update_registry.values():
+                task.cancel()
             del self._trade_connections[conn]
     
     # -------- Brain related functions --------
@@ -194,6 +201,7 @@ class FakeExchangeServerCQG:
             self, 
             in_queue: asyncio.Queue, 
             out_queue: asyncio.Queue, 
+            data_stream_registry: dict[str, asyncio.Task]
         ) -> None:
         while True:
             try:
@@ -205,19 +213,30 @@ class FakeExchangeServerCQG:
                    
                    # Check for market_subscription               
                    if len(server_msg.market_data_subscription_statuses) > 0:
-                       # Spawn mkt data stream task
-                       # check if the message is a confirmation of mkt data sub
-                       if is_mkt_data_sub_success(server_msg):
-                           contract_id = server_msg.market_data_subscription_statuses[0].contract_id
-                           symbol_name = self.brain.symbol_registry.get_symbol_name(contract_id)
-                           
-                           # !!! make metda_data (implement later) 
-                           stream_queue, stream_task = self.brain.spawn_mkt_data_stream(
-                               symbol_name, out_queue
-                               )
-                           
-                           if stream_queue is not None and stream_task is not None:
-                               self._data_stream_registry[symbol_name] = stream_task
+                        contract_id = server_msg.market_data_subscription_statuses[0].contract_id
+                        symbol_name = self.brain.symbol_registry.get_symbol_name(contract_id)
+
+                        if is_mkt_data_trade_tick_sub_msg(server_msg):
+                           # Spawn mkt data stream task
+                           # check if the message is a confirmation of mkt data sub
+                           if is_mkt_data_sub_success(server_msg):
+                               
+                               # !!! make metda_data (implement later) 
+                               stream_queue, stream_task = self.brain.spawn_mkt_data_stream(
+                                   symbol_name, out_queue
+                                   )
+                               
+                               if stream_queue is not None and stream_task is not None:
+                                   data_stream_registry[symbol_name] = stream_task
+                                   stream_task.add_done_callback(
+                                       functools.partial(self.brain.on_stream_task_done, symbol_name)
+                                       )
+                                   
+                        elif is_mkt_data_unsub_msg(server_msg):
+                            if is_mkt_data_sub_success(server_msg):
+                                task = data_stream_registry.pop(symbol_name, None)
+                                if task is not None:
+                                    task.cancel() # This also unsubscribe from stream router                               
                    
             except asyncio.QueueShutDown:
                 break
@@ -227,18 +246,23 @@ class FakeExchangeServerCQG:
             self,
             in_queue: asyncio.Queue, 
             out_queue: asyncio.Queue, 
+            trade_update_registry: dict[str, asyncio.Task],
+            conn:  ServerConnection
         ) -> None:
         while True:
             try:
                 client_msg = await in_queue.get()
                 
-                server_msg = await self.response_logic(client_msg)
-                await out_queue.put(server_msg)
+                #server_msg = await self.response_logic(client_msg)
 
-                if server_msg:
-                    # p
-                    ...       
+                #if server_msg:
+                    # put the order inside the order queue
+                self.brain.add_new_order(
+                    symbol_name, (conn, client_msg)
+                    )
                     
+                #await out_queue.put(server_msg)
+
             except asyncio.QueueShutDown:
                 break
                     
@@ -252,6 +276,9 @@ class FakeExchangeServerCQG:
         await self.ws_trade_server.start()
         
     async def stop(self):
+        # tear down stream tasks       
+        self.brain.cleanup_brain_tasks()
+        
         await self.ws_data_server.stop()
         await self.ws_trade_server.stop()
         

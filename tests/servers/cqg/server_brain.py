@@ -3,7 +3,7 @@ from collections import defaultdict, deque
 from datetime import datetime
 import tomllib
 import random
-from typing import Any, Optional
+from typing import Any, Optional, Hashable
 import logging
 
 from EC_API.ext.WebAPI.webapi_2_pb2 import ServerMsg, ClientMsg
@@ -74,6 +74,13 @@ def client_msg_type(client_msg: ClientMsg) -> list[str]:
 def is_mkt_data_sub_success(server_msg: ServerMsg) -> bool:
     return server_msg.market_data_subscription_statuses[0].status_code == MktDSubStatus.StatusCode.STATUS_CODE_SUCCESS
 
+def is_mkt_data_trade_tick_sub_msg(server_msg: ServerMsg) -> bool:
+    return server_msg.market_data_subscription_statuses[0].level == MktDSub.Level.LEVEL_TRADES
+
+def is_mkt_data_unsub_msg(server_msg: ServerMsg) -> bool:
+    return server_msg.market_data_subscription_statuses[0].level == MktDSub.Level.LEVEL_NONE
+
+
 class FakeServerBrainCQG(ServerBrain):
     def __init__(
             self, 
@@ -99,12 +106,13 @@ class FakeServerBrainCQG(ServerBrain):
         self._vol_rng: random.Random = random.Random(1001)
 
         self._data_producers_registry: dict[int, asyncio.Task] = defaultdict(asyncio.Task) # for data production
+        
         # ----- Trade Server -----
         self.trade_stream_router: StreamRouter = StreamRouter() 
-
         self._trade_matchers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task) # for trade matching
         
-        self._order_pool_registry: dict[str, deque] = defaultdict(deque)
+        self._order_pool_registry: dict[str, deque[tuple[Hashable, ClientMsg]]] = defaultdict(deque) 
+        # symbol:queue[ (conn, client_msg)]
 
         #self.order_registry: dict[int, Any] = None # (order_id, quote)
         # ----- CQG message param -----
@@ -216,7 +224,7 @@ class FakeServerBrainCQG(ServerBrain):
             tape_type: str, 
             tape_param: dict[str, Any]
         ) -> None:
-        
+        # Init for symbol related tasks and setup
         try:
             # Setup bookkeeping
             self.symbol_registry.add_symbol(symbol_name, self._latest_contract_id)
@@ -230,6 +238,7 @@ class FakeServerBrainCQG(ServerBrain):
                 )
             
             # Spawn data consumer loops for trade matcher tasks to listen to 
+            self._order_pool_registry[symbol_name] = deque()
             self._trade_matchers_registry[symbol_name] = asyncio.create_task(
                 self._matcher_loop(symbol_name) #!!!
                 )
@@ -238,6 +247,13 @@ class FakeServerBrainCQG(ServerBrain):
             
         except DuplicateSymbolError as e:
             logger.warning(str(e))
+            
+    def cleanup_brain_tasks(self):
+        for task in self._data_producers_registry.values():
+            task.cancel()
+            
+        for task in self._trade_matchers_registry.values():
+            task.cancel()
 
     # ---------- Data Related ----------
     def spawn_mkt_data_stream(
@@ -258,6 +274,13 @@ class FakeServerBrainCQG(ServerBrain):
             logger.warning(str(e))
             return None, None
         
+    def on_stream_task_done(self, symbol_name: str, task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error("stream task for %s died: %r", symbol_name, exc)
+
     async def _symbol_data_producer_loop(self, contract_id: int) -> None:
         # produce data, publish to the stream router
         try:
@@ -266,6 +289,8 @@ class FakeServerBrainCQG(ServerBrain):
                 await self.data_stream_router.publish(symbol_name, tick)    
                 await asyncio.sleep(self.wait_interval)
         except SymbolNotInRegistryError as e:
+            logger.warning(str(e))
+        except TimeoutError as e:
             logger.warning(str(e))
             
     async def _mkt_data_stream_loop(
@@ -329,18 +354,37 @@ class FakeServerBrainCQG(ServerBrain):
         return server_msg
     
     # ---------- Trade Related ----------
-    def spawn_order_update_loop(self, symbol_name: str):
+    def spawn_trade_update_loop(
+            self, conn: str, out_queue: asyncio.Queue
+        ) -> tuple[asyncio.Queue, asyncio.Task]:
         try: 
-            trade_update_queue = self.trade_stream_router.subscribe(symbol_name)
+            trade_update_queue = self.trade_stream_router.subscribe(conn)
             
-            # one matcher task per symbol            
-            self._trade_matchers_registry[symbol_name] = asyncio.create_task(
-                self._matcher_loop(symbol_name)
+            # one matcher task per symbol          
+            trade_update_task = asyncio.create_task(
+                self._trade_update_loop(conn, trade_update_queue, out_queue)
                 )
-            return trade_update_queue
+            return trade_update_queue, trade_update_task
             
         except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
             logger.warning(str(e))
+            return None, None
+            
+    async def add_new_order(
+            self, symbol_name: str, order: tuple[Hashable, ClientMsg]
+        ) -> None:
+        
+        order_queue: deque = self._order_pool_registry[symbol_name]
+        order_queue.append(order)
+
+    async def _trade_update_loop(
+            self, symbol_name: str, 
+            trade_update_queue: asyncio.Queue, # assumed to be a unique queue from the stream router
+            out_queue: asyncio.Queue
+        ) -> None:
+        while True:
+            trade_update = await trade_update_queue.get()
+            await out_queue.put(trade_update)
     
     async def _matcher_loop(self, symbol_name):
         try:
@@ -354,9 +398,9 @@ class FakeServerBrainCQG(ServerBrain):
                 n = len(order_queue)
                 
                 for _ in range(n):
-                    order = order_queue.pop()
+                    conn, order = order_queue.pop()
                     if self._is_marketable(order, cur_tick):
-                        await self._fill(order_queue, cur_tick)   # deliver, don't requeue
+                        await self._fill(conn)   # deliver, don't requeue
                     else:
                         order_queue.appendleft(order)
         except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
@@ -366,8 +410,10 @@ class FakeServerBrainCQG(ServerBrain):
         # check if the sitting order is triggered 
         ...
     
-    async def _fill(self):
-        # Choose how to fill the order. publoish to trade update queue
+    async def _fill(self, conn):
+        # Choose how to fill the order. publish to trade update queue keyed by connection
+        trade_result = None
+        await self.trade_stream_router.publish(conn, trade_result)
         ...
     
     # ================ CQG Msg Handling ================
