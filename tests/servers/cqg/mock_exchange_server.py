@@ -17,7 +17,8 @@ from tests.servers.cqg.server_brain import (
     TAPE_MAP, 
     is_mkt_data_sub_success,
     is_mkt_data_trade_tick_sub_msg,
-    is_mkt_data_unsub_msg                           
+    is_mkt_data_unsub_msg,
+    parse_client_order_request             
    )
 
 class MsgFormatterCQG:
@@ -253,15 +254,19 @@ class FakeExchangeServerCQG:
             try:
                 client_msg = await in_queue.get()
                 
-                #server_msg = await self.response_logic(client_msg)
-
-                #if server_msg:
-                    # put the order inside the order queue
-                self.brain.add_new_order(
-                    symbol_name, (conn, client_msg)
-                    )
-                    
-                #await out_queue.put(server_msg)
+                if len(client_msg.order_requests)>0:
+                    for request in client_msg.order_requests:
+                        
+                        order_record = parse_client_order_request(client_msg)
+                        
+                        symbol_name = "" #!!! use a function in the brain object
+                        # !!! dispatch logic here per request type
+                        self.brain.add_new_order(
+                            symbol_name, (conn, client_msg)
+                            )
+                else:
+                    server_msg = await self.response_logic(client_msg)
+                    await out_queue.put(server_msg)
 
             except asyncio.QueueShutDown:
                 break

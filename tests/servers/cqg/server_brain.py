@@ -11,12 +11,13 @@ from EC_API.ext.WebAPI.market_data_2_pb2 import MarketDataSubscription as MktDSu
 from EC_API.ext.WebAPI.market_data_2_pb2 import MarketDataSubscriptionStatus as MktDSubStatus
 from EC_API.ext.WebAPI.market_data_2_pb2 import Quote
 from EC_API.ext.common.shared_1_pb2 import OrderStatus
+from EC_API.ext.WebAPI.order_2_pb2 import OrderRequest
 from EC_API.ext.WebAPI.user_session_2_pb2 import LogonResult as LgRes
 from EC_API.ext.WebAPI.user_session_2_pb2 import RestoreOrJoinSessionResult as RstJoinSessRes
 from EC_API.ext.WebAPI.user_session_2_pb2 import LoggedOff as LOff
 from EC_API.ext.WebAPI.webapi_2_pb2 import InformationReport as InfoRp
-from EC_API.connect.cqg.base import ConnectCQG
 from EC_API.transport.routers import StreamRouter
+from EC_API.utility.base import significand_exponent_to_decimal
 from EC_API.utility.symbol_registry import SymbolRegistry
 from EC_API.utility.error_handlers import toml_loader_error_handler
 from EC_API.exceptions import (
@@ -80,6 +81,73 @@ def is_mkt_data_trade_tick_sub_msg(server_msg: ServerMsg) -> bool:
 def is_mkt_data_unsub_msg(server_msg: ServerMsg) -> bool:
     return server_msg.market_data_subscription_statuses[0].level == MktDSub.Level.LEVEL_NONE
 
+def parse_client_order_request(server_msg: ServerMsg) -> list[dict[str, Any]]:
+    res = []
+    for request in server_msg.order_requests:
+        if request.new_order is not None:
+            res.append({
+                "request_type": "new_order",
+                "account_id": request.new_order.order.account_id,
+                "contract_id": request.new_order.order.contract_id,
+                "cl_order_id": request.new_order.order.cl_order_id,
+                "side": request.new_order.order.side,
+                "order_type": request.new_order.order.order_type,
+                "duration": request.new_order.order.duration,
+                "limit_price": request.new_order.order.scaled_limit_price\
+                    if request.new_order.order.scaled_limit_price else None,
+                "stop_price": request.new_order.order.scaled_stop_price\
+                    if request.new_order.order.scaled_stop_price else None,
+                "qty": significand_exponent_to_decimal(
+                            request.new_order.order.qty.significand,
+                            request.new_order.order.qty.exponent
+                        )
+                #"status": str = "WORKING"
+             })
+            
+        if request.modify_order is not None:
+            res.append({
+                "request_type": "modify_order",
+                "order_id": request.modify_order.order_id,
+                "account_id": request.modify_order.account_id,
+                "orig_cl_order_id": request.modify_order.orig_cl_order_id,
+                "cl_order_id": request.modify_order.cl_order_id,
+                "qty": significand_exponent_to_decimal(
+                    request.modify_order.qty.significand,
+                    request.modify_order.qty.exponent
+                    ),
+                "duration": request.modify_order.duration,
+                "scaled_limit_price": request.modify_order.scaled_limit_price\
+                    if request.modify_order.scaled_limit_price else None,
+                "scaled_stop_price": request.modify_order.scaled_limit_price\
+                        if request.modify_order.scaled_limit_price else None,
+                #"good_thru_date"
+            })
+        if request.cancel_order is not None:
+            res.append({
+                "request_type": "cancel_order",
+                "order_id": request.cancel_order.order_id,
+                "account_id": request.cancel_order.account_id,
+                "orig_cl_order_id": request.cancel_order.orig_cl_order_id,
+                "cl_order_id": request.cancel_order.cl_order_id,
+            })
+        if request.cancel_all_orders is not None:
+            res.append({
+                "request_type": "cancel_all_orders",
+                "cl_order_id": request.cancel_all_orders.cl_order_id
+            })
+        if request.liquidate_all is not None:
+            res.append({
+                "request_type": "liquidate_all",
+            })
+        if request.go_flat is not None:
+            res.append({
+                "request_type": "go_flat",
+            })
+    
+            
+            #suspend_order
+            #activate_order
+    return res
 
 class FakeServerBrainCQG(ServerBrain):
     def __init__(
@@ -101,20 +169,21 @@ class FakeServerBrainCQG(ServerBrain):
         self._latest_contract_id: int = 0
         
         # ----- Data Server -----
+        self._vol_rng: random.Random = random.Random(1001)
+
         self.data_stream_router: StreamRouter = StreamRouter() # tick data
         self.tape_registry: dict[int, SourceTape] = defaultdict(SourceTape)
-        self._vol_rng: random.Random = random.Random(1001)
 
         self._data_producers_registry: dict[int, asyncio.Task] = defaultdict(asyncio.Task) # for data production
         
         # ----- Trade Server -----
-        self.trade_stream_router: StreamRouter = StreamRouter() 
+        self.trade_stream_router: StreamRouter = StreamRouter(max_sub_size=1)
         self._trade_matchers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task) # for trade matching
         
-        self._order_pool_registry: dict[str, deque[tuple[Hashable, ClientMsg]]] = defaultdict(deque) 
-        # symbol:queue[ (conn, client_msg)]
-
-        #self.order_registry: dict[int, Any] = None # (order_id, quote)
+        self._order_pool_registry: dict[str, deque[tuple[Hashable, ClientMsg]]] = defaultdict(deque) # symbol:queue[ (conn, client_msg)]
+        self._order_registry: dict[str, tuple[Hashable, str, Any]]
+        # order_id -> (conn, symbol_name, order_record)
+        
         # ----- CQG message param -----
         self._mid: int = 0
 
@@ -370,12 +439,17 @@ class FakeServerBrainCQG(ServerBrain):
             logger.warning(str(e))
             return None, None
             
-    async def add_new_order(
+    def add_new_order(
             self, symbol_name: str, order: tuple[Hashable, ClientMsg]
         ) -> None:
         
         order_queue: deque = self._order_pool_registry[symbol_name]
         order_queue.append(order)
+        
+    def get_info_from_order(
+            self, order_request: OrderRequest
+        ) -> int:
+        ...
 
     async def _trade_update_loop(
             self, symbol_name: str, 
