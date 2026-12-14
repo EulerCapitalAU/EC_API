@@ -61,7 +61,6 @@ class FakeExchangeServerCQG:
         # -------- Server Engine containers --------
 
         # -------- Async tasks --------
-        # symbol_name -> Task
         
         # -------- Async Event --------
         self._wait_interval: float = 0.5 # seconds
