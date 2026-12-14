@@ -17,6 +17,8 @@ from EC_API.ext.WebAPI.user_session_2_pb2 import LoggedOff as LgOff
 from EC_API.ext.WebAPI.webapi_2_pb2 import InformationReport as InfoRp
 from EC_API.ext.WebAPI.trade_routing_2_pb2 import TradeSubscription as TrsSub
 from EC_API.ext.WebAPI.trade_routing_2_pb2 import TradeSubscriptionStatus as TrdSubStatus
+from EC_API.ext.WebAPI.order_2_pb2 import OrderStatus as Ordsts
+from EC_API.ext.WebAPI.order_2_pb2 import TransactionStatus as TransSts
 from EC_API.ext.WebAPI.order_2_pb2 import Order as Ord
 from EC_API.ext.WebAPI.order_2_pb2 import GoFlatStatus as GFltStatus
 from EC_API.ext.WebAPI.market_data_2_pb2 import RealTimeMarketData, MarketState
@@ -457,6 +459,88 @@ def build_go_flat_statuses_server_msg(
     go_flat_statuses.status_code = res
     return server_msg
 
+
+# -----------------------
+def build_order_statuses_flexible_server_msg(        
+        server_msg: ServerMsg,
+        sub_ids: list[int],
+        res: OrderStatus,
+        order_id: str,
+        chain_order_id: str,
+        scaled_avg_fill_price: int,
+        fill_cnt: int,
+        qty: int,
+        transaction_params: list[dict[str,Any]]
+    )-> ServerMsg:
+    order_statuses = server_msg.order_statuses.add()
+    
+    # ----
+    for sub_id in sub_ids:
+        order_statuses.subscription_ids.append(sub_id)
+    order_statuses.status = res
+    order_statuses.order_id = order_id
+    order_statuses.chain_order_id = chain_order_id
+    order_statuses.status_utc_timestamp.FromDatetime(datetime.now())
+    order_statuses.submission_utc_timestamp.FromDatetime(datetime.now())
+    order_statuses.fill_cnt = fill_cnt
+    order_statuses.scaled_avg_fill_price = scaled_avg_fill_price
+    order_statuses.avg_fill_price_correct = scaled_avg_fill_price #delibrately being wrong here without a scale
+    
+    qty_s, qty_e =  to_significand_sint64_exponent_sint32(qty)
+
+    order_statuses.fill_qty.significand = qty_s
+    order_statuses.fill_qty.exponent = qty_e
+    
+    
+    order_statuses.transaction_statuses.extend(make_transaction_statuses(transaction_params))
+    #----
+    #transaction_statuses = order_statuses.transaction_statuses.add()
+    #transaction_statuses.status = TransactionStatus.Status.IN_TRANSIT
+    #transaction_statuses.trans_id = 2
+    #transaction_statuses.trans_utc_timestamp.FromDatetime(datetime.now())
+    #transaction_statuses.cl_order_id = "cl_order_id_1"
+    #
+    #----
+    #trades = transaction_statuses.trades.add()
+    #trades.trade_id = "trade_id_1"
+    #trades.contract_id = contract_id
+    #trades.statement_date = int(datetime.now().timestamp())
+    #trades.trade_utc_timestamp.FromDatetime(datetime.now())
+   # 
+    #trades.scaled_price = 1000 #price = round(price_correct / correct_price_scale)
+    #trades.price_correct = 100100
+    #trades.side = Ord.Side.SIDE_BUY
+    # ----
+    order_statuses.entered_by_user = "user_A"
+    order_statuses.first_statement_date = int(datetime.now().timestamp())
+    
+def make_transaction_statuses(
+        params: list[dict[str, Any]]
+    ) -> list[TransSts]:
+    # we assume a simplified transaction instead of tracking all field \s in the 
+    # transaction status record. This is to limit our scope and not to fully implement
+    # a trade server in our mock exchange
+    res = []
+    for para in params:
+        transaction_status = TransSts()
+        transaction_status.status = para["status"]
+        transaction_status.trans_utc_timestamp = para["trans_utc_timestamp"]
+        transaction_status.cl_order_id = para["cl_order_id"]
+        
+        qty_s, qty_e =  to_significand_sint64_exponent_sint32(para["fill_qty"])
+
+        transaction_status.fill_qty.significand = qty_s
+        transaction_status.fill_qty.exponent = qty_e
+        
+        
+        transaction_status.scaled_fill_price = para["scaled_fill_price"]
+        
+        if para.get("orig_cl_order_id"):
+            transaction_status.orig_cl_order_id = para["orig_cl_order_id"]
+
+        res.append(transaction_status)
+    return res
+
 ### ---- Market Data ----
 # (1) market_data_subscription_statuses (v)
 # (2) real_time_market_data (v)
@@ -472,6 +556,7 @@ def build_market_data_subscription_statuses_server_msg(
     market_data_subscription_statuses.level = level
         
     return server_msg
+
 #--------
 from google.protobuf.descriptor import FieldDescriptor
     
