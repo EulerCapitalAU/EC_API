@@ -62,11 +62,6 @@ class FakeExchangeServerCQG:
 
         # -------- Async tasks --------
         # symbol_name -> Task
-        #self._data_stream_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task)
-        #self._trade_update_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task)
-                
-        #self._data_consumers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task)
-        #self._trade_consumers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task)
         
         # -------- Async Event --------
         self._wait_interval: float = 0.5 # seconds
@@ -248,7 +243,7 @@ class FakeExchangeServerCQG:
             in_queue: asyncio.Queue, 
             out_queue: asyncio.Queue, 
             trade_update_registry: dict[str, asyncio.Task],
-            conn:  ServerConnection
+            conn: ServerConnection
         ) -> None:
         while True:
             try:
@@ -257,13 +252,10 @@ class FakeExchangeServerCQG:
                 if len(client_msg.order_requests)>0:
                     for request in client_msg.order_requests:
                         
-                        order_record = parse_client_order_request(client_msg)
+                        order_record: dict[str, Any] = parse_client_order_request(client_msg)
+
+                        self.brain.order_request_handle(conn, order_record)
                         
-                        symbol_name = "" #!!! use a function in the brain object
-                        # !!! dispatch logic here per request type
-                        self.brain.add_new_order(
-                            symbol_name, (conn, client_msg)
-                            )
                 else:
                     server_msg = await self.response_logic(client_msg)
                     await out_queue.put(server_msg)

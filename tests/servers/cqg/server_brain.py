@@ -11,7 +11,7 @@ from EC_API.ext.WebAPI.market_data_2_pb2 import MarketDataSubscription as MktDSu
 from EC_API.ext.WebAPI.market_data_2_pb2 import MarketDataSubscriptionStatus as MktDSubStatus
 from EC_API.ext.WebAPI.market_data_2_pb2 import Quote
 from EC_API.ext.common.shared_1_pb2 import OrderStatus
-from EC_API.ext.WebAPI.order_2_pb2 import OrderRequest
+from EC_API.ext.WebAPI.order_2_pb2 import OrderRequest, Order
 from EC_API.ext.WebAPI.user_session_2_pb2 import LogonResult as LgRes
 from EC_API.ext.WebAPI.user_session_2_pb2 import RestoreOrJoinSessionResult as RstJoinSessRes
 from EC_API.ext.WebAPI.user_session_2_pb2 import LoggedOff as LOff
@@ -81,10 +81,10 @@ def is_mkt_data_trade_tick_sub_msg(server_msg: ServerMsg) -> bool:
 def is_mkt_data_unsub_msg(server_msg: ServerMsg) -> bool:
     return server_msg.market_data_subscription_statuses[0].level == MktDSub.Level.LEVEL_NONE
 
-def parse_client_order_request(server_msg: ServerMsg) -> list[dict[str, Any]]:
+def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
     res = []
-    for request in server_msg.order_requests:
-        if request.new_order is not None:
+    for request in client_msg.order_requests:
+        if request().HasField("new_order"):
             res.append({
                 "request_type": "new_order",
                 "account_id": request.new_order.order.account_id,
@@ -94,8 +94,8 @@ def parse_client_order_request(server_msg: ServerMsg) -> list[dict[str, Any]]:
                 "order_type": request.new_order.order.order_type,
                 "duration": request.new_order.order.duration,
                 "limit_price": request.new_order.order.scaled_limit_price\
-                    if request.new_order.order.scaled_limit_price else None,
-                "stop_price": request.new_order.order.scaled_stop_price\
+                    if request.new_order.order.HasField("scaled_limit_price") else None,
+                "stop_price": request.new_order.order.HasField("scaled_stop_price")\
                     if request.new_order.order.scaled_stop_price else None,
                 "qty": significand_exponent_to_decimal(
                             request.new_order.order.qty.significand,
@@ -104,7 +104,7 @@ def parse_client_order_request(server_msg: ServerMsg) -> list[dict[str, Any]]:
                 #"status": str = "WORKING"
              })
             
-        if request.modify_order is not None:
+        if request().HasField("modify_order"):
             res.append({
                 "request_type": "modify_order",
                 "order_id": request.modify_order.order_id,
@@ -117,12 +117,13 @@ def parse_client_order_request(server_msg: ServerMsg) -> list[dict[str, Any]]:
                     ),
                 "duration": request.modify_order.duration,
                 "scaled_limit_price": request.modify_order.scaled_limit_price\
-                    if request.modify_order.scaled_limit_price else None,
-                "scaled_stop_price": request.modify_order.scaled_limit_price\
-                        if request.modify_order.scaled_limit_price else None,
+                    if request.modify_order.HasField("scaled_limit_price") else None,
+                "scaled_stop_price": request.modify_order.scaled_stop_price\
+                        if request.modify_order.HasField("scaled_stop_price") else None,
                 #"good_thru_date"
             })
-        if request.cancel_order is not None:
+                
+        if request().HasField("cancel_order"):
             res.append({
                 "request_type": "cancel_order",
                 "order_id": request.cancel_order.order_id,
@@ -130,23 +131,36 @@ def parse_client_order_request(server_msg: ServerMsg) -> list[dict[str, Any]]:
                 "orig_cl_order_id": request.cancel_order.orig_cl_order_id,
                 "cl_order_id": request.cancel_order.cl_order_id,
             })
-        if request.cancel_all_orders is not None:
+            
+        if request().HasField("cancel_all_orders"):
+            
             res.append({
                 "request_type": "cancel_all_orders",
-                "cl_order_id": request.cancel_all_orders.cl_order_id
+                "cl_order_id": request.cancel_all_orders.cl_order_id,
+                "account_ids": [account_id for account_id in request.cancel_all_orders.account_order_filters]
             })
-        if request.liquidate_all is not None:
+            
+        if request().HasField("liquidate_all"):
             res.append({
                 "request_type": "liquidate_all",
             })
-        if request.go_flat is not None:
+            
+        if request().HasField("go_flat"):
             res.append({
                 "request_type": "go_flat",
+                "account_ids": request.go_flat.account_ids
             })
-    
             
-            #suspend_order
-            #activate_order
+        if request().HasField("suspend_order"):
+            res.append({
+                "request_type": "suspend_order",
+            })
+        
+        if request().HasField("activate_order"):
+            res.append({
+                "request_type": "activate_order",
+            })
+            
     return res
 
 class FakeServerBrainCQG(ServerBrain):
@@ -180,10 +194,15 @@ class FakeServerBrainCQG(ServerBrain):
         self.trade_stream_router: StreamRouter = StreamRouter(max_sub_size=1)
         self._trade_matchers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task) # for trade matching
         
-        self._order_pool_registry: dict[str, deque[tuple[Hashable, ClientMsg]]] = defaultdict(deque) # symbol:queue[ (conn, client_msg)]
-        self._order_registry: dict[str, tuple[Hashable, str, Any]]
-        # order_id -> (conn, symbol_name, order_record)
+        self._order_pool_registry: dict[str, deque[tuple[Hashable, ClientMsg]]] = defaultdict(deque) # symbol_name:\->queue[ (conn, client_msg)]
+        self._order_registry: dict[tuple[Hashable, str], tuple[Hashable, str, Any]] # order_id -> dict
+        self._account_order_registry: dict[str, set[str]] = dict() # accoount_id -> set(order_id)
+        self._account_position_registry: dict[str, int] = dict()
         
+        # (conn, order_id) -> (conn, symbol_name, order_record)
+        self._latest_order_ids_int = 0
+        # !!! New Data structure for queue processing
+        # !!! separate hanlding for request_type and order_type
         # ----- CQG message param -----
         self._mid: int = 0
 
@@ -287,6 +306,48 @@ class FakeServerBrainCQG(ServerBrain):
                 logger.warning()
                 pass
             
+    def order_request_handle(self, conn: Hashable, order_record: dict[str, Any]):
+        
+        match order_record['request_type']:
+            case "new_order": 
+                symbol_name = self.symbol_registry.get_symbol_name(order_record["contract_id"])
+                
+                if order_record["order_type"] in (
+                        Order.OrderType.ORDER_TYPE_LMT,
+                        Order.OrderType.ORDER_TYPE_STP,
+                        Order.OrderType.ORDER_TYPE_STL
+                    ):
+                    self.add_new_order(conn, symbol_name, order_record)
+                
+                    # make a ack message?
+                    
+                # else auto fill
+                
+            case "modify_order":
+                self.modify_order(order_record)
+                # make a ack message?
+
+            case "cancel_order":
+                self.cancel_order(order_record)
+                
+            case "cancel_all_orders":
+                for account_id in order_record["account_ids"]:
+                    self.cancel_all_orders(account_id)
+                    
+            case "liquidate_all":
+                ...
+            
+            case "go_flat":
+                for account_id in order_record["account_ids"]:
+                    self.go_flat(account_id)
+                
+            case "suspend_order":...
+            case "activate_order":...
+            case _:
+                logger.warning(f"Invalid request type: {order_record['request_type']}.")
+        
+        
+        
     # ================ Exchange's Tasks ================
     def register_symbol_and_tape(
             self, symbol_name: str, 
@@ -438,18 +499,7 @@ class FakeServerBrainCQG(ServerBrain):
         except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
             logger.warning(str(e))
             return None, None
-            
-    def add_new_order(
-            self, symbol_name: str, order: tuple[Hashable, ClientMsg]
-        ) -> None:
-        
-        order_queue: deque = self._order_pool_registry[symbol_name]
-        order_queue.append(order)
-        
-    def get_info_from_order(
-            self, order_request: OrderRequest
-        ) -> int:
-        ...
+
 
     async def _trade_update_loop(
             self, symbol_name: str, 
@@ -475,7 +525,7 @@ class FakeServerBrainCQG(ServerBrain):
                     conn, order = order_queue.pop()
                     if self._is_marketable(order, cur_tick):
                         await self._fill(conn)   # deliver, don't requeue
-                    else:
+                    else: # reinsert back into the waiting queue
                         order_queue.appendleft(order)
         except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
             logger.warning(str(e))
@@ -487,8 +537,71 @@ class FakeServerBrainCQG(ServerBrain):
     async def _fill(self, conn):
         # Choose how to fill the order. publish to trade update queue keyed by connection
         trade_result = None
+        
         await self.trade_stream_router.publish(conn, trade_result)
         ...
+        # send complete msg
+
+    # ---- Order request handling
+    def add_new_order(
+            self, symbol_name: str, order_record: dict[str, Any]
+        ) -> None:        
+        # make a unique order_id
+        order_id = "ord_id_"+ str(self._latest_order_ids_int)
+        account_id = order_record["account_id"]
+        order_record["order_id"]: str = order_id
+        order_record['tombstone']: bool = False
+        
+        bundle = (symbol_name, order_record)
+        
+        # save order in the registr
+        self.order_registry[order_id] = bundle
+        self.order_registry[account_id].append(order_id)
+        
+        # enque in the format of conn
+        order_queue: deque = self._order_pool_registry[symbol_name]
+        order_queue.append(bundle)
+            
+        # send ack
+
+    def modify_order(
+            self, order_record: dict[str, Any]
+        ) -> bool:
+        order_id = order_record["order_id"]
+        # replace each items with the value in the modify_order
+        for key, value in order_record.items():
+            self.order_registry[order_id][1][key] = value 
+            
+        # send ack
+
+    def cancel_order(self, order_record: dict[str, Any]):
+        order_id, account_id = order_record["order_id"], order_record['account_id']
+        
+        # Lazy deletion forthe cleanup later in the matcher queue
+        self.order_registry[order_id]["tombstone"] = True
+        del self.order_registry[order_id]
+        
+        self._account_order_registry[account_id].discard(order_id)
+
+        # send ack
+
+    def cancel_all_orders(self, account_id: str):
+    
+        for order_id in self._account_order_registry[account_id]:
+            self.order_registry[order_id]["tombstone"] = True
+            del self.order_registry[order_id]
+            
+            self._account_order_registry[account_id].discard(order_id)
+            
+        # send ack
+        
+    def liquidate_all(self, account_id:str):
+        
+        ...
+
+    def go_flat(self, account_id: str):
+        self.cancel_all_orders(account_id)
+    
     
     # ================ CQG Msg Handling ================
     # ---------------- Sessions ----------------
