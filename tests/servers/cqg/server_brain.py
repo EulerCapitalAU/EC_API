@@ -246,9 +246,9 @@ class FakeServerBrainCQG(ServerBrain):
         self._trade_matchers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task) # for trade matching
         
         self._order_pool_registry: dict[str, deque[tuple[Hashable, ClientMsg]]] = defaultdict(deque) # symbol_name:\->queue[(conn, symbol_name, client_msg)]
-        self._order_registry: dict[str, dict[str, Any]] # order_id -> order_record
-        self._account_order_registry: dict[str, set[str]] = dict() # accoount_id -> set(order_id)
-        self._account_position_registry: dict[str, dict[str, int]] = dict() # account_id -> {symbol_name: qty}
+        self._order_registry: dict[str, dict[str, Any]] = defaultdict(dict) # order_id -> order_record
+        self._account_order_registry: dict[str, set[str]] = defaultdict(set) # accoount_id -> set(order_id)
+        self._account_position_registry: dict[str, dict[str, int]] = defaultdict(dict) # account_id -> {symbol_name: qty}
         
         self._latest_order_ids_int = 0
         # !!! New Data structure for queue processing
@@ -355,7 +355,7 @@ class FakeServerBrainCQG(ServerBrain):
                 
                     # make a ack message?
                 elif order_record["order_type"] == Order.OrderType.ORDER_TYPE_MKT:
-                    self._fill(order_record['qty'])                 # auto fill
+                    await self._fill(order_record)                 # auto fill
                 else:
                     logger.warning(f"Invalid order_type: {order_record['order_type']}")
                 
@@ -557,7 +557,7 @@ class FakeServerBrainCQG(ServerBrain):
                 n = len(order_queue)
                 
                 for _ in range(n):
-                    conn, order_record = order_queue.pop()
+                    conn, symbol_name, order_record = order_queue.pop()
                     if self._is_marketable(order_record, cur_tick):
                         trade_result_msg = await self._fill(order_record)   # deliver
                         await self.trade_stream_router.publish(conn, trade_result_msg)
@@ -567,7 +567,7 @@ class FakeServerBrainCQG(ServerBrain):
         except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
             logger.warning(str(e))
 
-    async def _is_marketable(self) -> bool:
+    async def _is_marketable(self, order_record, cur_tick) -> bool:
         # check if the sitting order is triggered 
         ...
     
@@ -581,11 +581,14 @@ class FakeServerBrainCQG(ServerBrain):
                 price = order_record["scaled_stop_price"]
             case Order.OrderType.ORDER_TYPE_STL:
                 price = order_record["scaled_limit_price"]
+            case _:
+                logger.warning("invalid order_type")
                
         match order_record["request_type"]:
             case "new_order": trans_status_sequence = STANDARD_TRANSACTION_STATUS_CHAIN_SUCCESS
             case "modify_order": trans_status_sequence = STANDARD_TRANSACTION_STATUS_CHAIN_MODIFY_SUCCESS
             case "cancel_order":trans_status_sequence = STANDARD_TRANSACTION_STATUS_CHAIN_CANCEL_SUCCESS
+            case _: logger.warning("invalid request_type")
 
         transaction_sequqence = []
         for trans_status in trans_status_sequence:
@@ -625,51 +628,54 @@ class FakeServerBrainCQG(ServerBrain):
         bundle = (conn, symbol_name, order_record)
         
         # save order in the registr
-        self.order_registry[order_id] = bundle
-        self.order_registry[account_id].append(order_id)
+        self._order_registry[order_id] = bundle
+        self._account_order_registry[account_id].add(order_id)
         
         # enque in the format of conn
         order_queue: deque = self._order_pool_registry[symbol_name]
         order_queue.append(bundle)
             
         # send ack
-
+        self._latest_order_ids_int+=1
+        
     def modify_order(
             self, order_record: dict[str, Any]
         ) -> bool:
         order_id = order_record["order_id"]
         # replace each items with the value in the modify_order
         for key, value in order_record.items():
-            self.order_registry[order_id][1][key] = value 
+            self._order_registry[order_id][2][key] = value 
             
         # send ack
+        self._latest_order_ids_int+=1
 
     def cancel_order(self, order_record: dict[str, Any]):
         order_id, account_id = order_record["order_id"], order_record['account_id']
         
         # Lazy deletion forthe cleanup later in the matcher queue
-        self.order_registry[order_id]["tombstone"] = True
-        del self.order_registry[order_id]
+        self._order_registry[order_id][2]["tombstone"] = True
+        del self._order_registry[order_id]
         
         self._account_order_registry[account_id].discard(order_id)
 
         # send ack
+        self._latest_order_ids_int+=1
 
     def cancel_all_orders(self, account_id: str):
     
         for order_id in self._account_order_registry[account_id]:
-            self.order_registry[order_id]["tombstone"] = True
-            del self.order_registry[order_id]
+            self._order_registry[order_id][2]["tombstone"] = True
+            del self._order_registry[order_id]
             
-            self._account_order_registry[account_id].discard(order_id)
+        self._account_order_registry[account_id].clear()
             
         # send ack
         
-    def liquidate_all(self, account_id:str):
-        for key, value in self.account_position_registry[account_id].items():
+    def liquidate_all(self, account_id:str, order_record):
+        for key, value in self._account_position_registry[account_id].items():
             amount = - 1* value
             
-            self._fill(amount) #!!! sort out the order filling mechanism
+            await self._fill(order_record) #!!! sort out the order filling mechanism later
         
     def go_flat(self, account_id: str):
         self.cancel_all_orders(account_id)

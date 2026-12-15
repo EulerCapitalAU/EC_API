@@ -249,10 +249,9 @@ class FakeExchangeServerCQG:
                 client_msg = await in_queue.get()
                 
                 if len(client_msg.order_requests)>0:
-                    for request in client_msg.order_requests:
-                        
-                        order_record: dict[str, Any] = parse_client_order_request(client_msg)
+                    order_records: dict[str, Any] = parse_client_order_request(client_msg)
 
+                    for order_record in order_records:
                         self.brain.order_request_handle(conn, order_record)
                         
                 else:
