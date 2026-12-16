@@ -497,9 +497,9 @@ def build_order_statuses_flexible_server_msg(
         sub_ids: list[int],
         order_id: str,
         chain_order_id: str,
-        scaled_avg_fill_price: int,
         fill_cnt: int,
-        qty: int,
+        scaled_avg_fill_price: int | None,
+        qty: int | None,
         transaction_params: list[dict[str,Any]]
     )-> ServerMsg:
     order_statuses = server_msg.order_statuses.add()
@@ -515,13 +515,16 @@ def build_order_statuses_flexible_server_msg(
     order_statuses.status_utc_timestamp.FromDatetime(datetime.now())
     order_statuses.submission_utc_timestamp.FromDatetime(datetime.now())
     order_statuses.fill_cnt = fill_cnt
-    order_statuses.scaled_avg_fill_price = scaled_avg_fill_price
-    order_statuses.avg_fill_price_correct = scaled_avg_fill_price #delibrately being wrong here without a scale
     
-    qty_s, qty_e =  to_significand_sint64_exponent_sint32(qty)
-
-    order_statuses.fill_qty.significand = qty_s
-    order_statuses.fill_qty.exponent = qty_e
+    if scaled_avg_fill_price is not None:
+        order_statuses.scaled_avg_fill_price = scaled_avg_fill_price
+        order_statuses.avg_fill_price_correct = scaled_avg_fill_price #delibrately being wrong here without a scale
+  
+    if qty is not None:
+        qty_s, qty_e =  to_significand_sint64_exponent_sint32(qty)
+    
+        order_statuses.fill_qty.significand = qty_s
+        order_statuses.fill_qty.exponent = qty_e
     
     # ----
     order_statuses.entered_by_user = "user_A"
