@@ -256,6 +256,7 @@ class FakeServerBrainCQG(ServerBrain):
         self._latest_trans_id_int: int = 0
         # !!! New Data structure for queue processing
         # !!! separate hanlding for request_type and order_type
+        
         # ----- CQG message param -----
         self._mid: int = 0
 
@@ -351,35 +352,20 @@ class FakeServerBrainCQG(ServerBrain):
                 logger.warning()
                 pass
             
-    def order_request_handle(self, conn: Hashable, order_record: dict[str, Any]):
-        
+    async def order_request_handle(self, conn: Hashable, order_record: dict[str, Any]):
         match order_record['request_type']:
             case "new_order": 
                 symbol_name = self.symbol_registry.get_symbol_name(order_record["contract_id"])
-                
-                if order_record["order_type"] in (
-                        Order.OrderType.ORDER_TYPE_LMT,
-                        Order.OrderType.ORDER_TYPE_STP,
-                        Order.OrderType.ORDER_TYPE_STL
-                    ):
-                    self.add_new_order(conn, symbol_name, order_record)
-                
-                    # make a ack message?
-                elif order_record["order_type"] == Order.OrderType.ORDER_TYPE_MKT:
-                    await self._fill(order_record)                 # auto fill
-                else:
-                    logger.warning(f"Invalid order_type: {order_record['order_type']}")
+                await self.add_new_order(conn, symbol_name, order_record)
                 
             case "modify_order":
-                self.modify_order(order_record)
-                # make a ack message?
+                await self.modify_order(conn, order_record)
 
             case "cancel_order":
-                self.cancel_order(order_record)
+                await self.cancel_order(conn, order_record)
                 
             case "cancel_all_orders":
-                for account_id in order_record["account_ids"]:
-                    self.cancel_all_orders(account_id)
+                await self.cancel_all_orders(conn, order_record)
                     
             case "liquidate_all":
                 for account_id in order_record["account_ids"]:
@@ -387,7 +373,7 @@ class FakeServerBrainCQG(ServerBrain):
             
             case "go_flat":
                 for account_id in order_record["account_ids"]:
-                    self.go_flat(account_id)
+                    await self.go_flat(conn, order_record)
                 
             case "suspend_order":...
             case "activate_order":...
@@ -570,9 +556,14 @@ class FakeServerBrainCQG(ServerBrain):
                 
                 for _ in range(n):
                     conn, symbol_name, order_record = order_queue.pop()
+                    if order_record["tombstone"]:
+                        continue # Delete 
+                    
                     if self._is_marketable(order_record, cur_tick):
                         trade_result_msg = await self._fill(order_record, cur_tick)   # deliver
                         await self.trade_stream_router.publish(conn, trade_result_msg)
+                        
+                    if self._is_modifiable(order_record):...# _ack() for mod orders
 
                     else: # reinsert back into the waiting queue
                         order_queue.appendleft(order_record)
@@ -581,15 +572,24 @@ class FakeServerBrainCQG(ServerBrain):
             logger.warning(str(e))
 
     # --------- Trade Logic and CQG Msg generation
-    async def _is_marketable(self, order_record:dict[str, Any], cur_tick: int) -> bool:
+    def _is_modifiable(self) -> bool:...
+    def _is_marketable(self, order_record: dict[str, Any], cur_tick: int) -> bool:
         # check if the sitting order is triggered 
         ...
-    async def _ack(self, order_record: dict[str, Any]) -> None:...
+        
+    async def _ack(self, order_record: dict[str, Any], event_type: TransactionStatus.Status) -> ServerMsg:
+        # Find orders in the registry
+        
+        # add transaction status
+        
+        # return a message with a the new full log
+        ...
     
-    async def _reject(self) -> None:...
+    async def _reject(self, order_record: dict[str, Any]) -> ServerMsg:...
     
     async def _fill(self, order_record: dict[str, Any], cur_tick: int) -> ServerMsg:
-        # Used For Successful fill for: NEW_ORDER, MODIFY_ORDER, CANCEL_ORDER
+        # Used For Successful fill for: NEW_ORDER, LIQUIDATE_ORDER, GO_FLAT
+        # Only called in the _matcher_loop
         # Choose how to fill the order. publish to trade update queue keyed by connection
         
         match order_record["order_type"]:
@@ -626,8 +626,14 @@ class FakeServerBrainCQG(ServerBrain):
                     self.next_trans_id()
 
             case _:
-                logger.warning("invalid order_type")
-               
+                logger.warning(f"Invalid order_type: {order_record['order_type']}")
+                
+        # bookkeeping. Position tracking
+        account_id = order_record["account_id"]
+        symbol_name = self.symbol_registry.get_contract_ids(order_record["contract_id"])
+        
+        self._account_position_registry[account_id][symbol_name] += order_record['qty']
+        
         #match order_record["request_type"]:
         #    case "new_order": trans_status_sequence = STANDARD_TRANSACTION_STATUS_CHAIN_SUCCESS
         #    case "modify_order": trans_status_sequence = STANDARD_TRANSACTION_STATUS_CHAIN_MODIFY_SUCCESS
@@ -652,7 +658,7 @@ class FakeServerBrainCQG(ServerBrain):
             trade_result = build_go_flat_statuses_server_msg(
                 ServerMsg(),
                 res = GFltStatus.StatusCode.STATUS_CODE_COMPLETED,
-                request_id = 1, #!!!
+                request_id = self._mid(),
                 account_id = order_record["account_id"]
                 )
         # send complete msg
@@ -662,90 +668,137 @@ class FakeServerBrainCQG(ServerBrain):
     async def add_new_order(
             self, conn: Hashable, symbol_name: str, order_record: dict[str, Any]
         ) -> None:        
-        # make a unique order_id
-        order_id = "ord_id_"+ str(self._latest_order_id_int)
-        account_id = order_record["account_id"]
-        
-        order_record["order_id"]: str = order_id
-        order_record["chain_order_id"]: str = order_id # assign chain_order_id upon spawn using the first order_id
-        order_record['tombstone']: bool = False
-        
-        bundle = (conn, symbol_name, order_record)
-        
-        # save order in the registries
-        self._chain_order_registry[order_id].append(order_id)
-        self._order_registry[order_id] = bundle
-        self._account_order_registry[account_id].add(order_id)
-        
-        # enque in the format of conn
-        order_queue: deque = self._order_pool_registry[symbol_name]
-        order_queue.append(bundle)
+        try:
+            # make a unique order_id
+            order_id = "ord_id_"+ str(self._latest_order_id_int)
+            account_id = order_record["account_id"]
             
-        # send ack
-        await self._ack()
-        
-        self.next_order_id_int()
+            order_record["order_id"]: str = order_id
+            order_record["chain_order_id"]: str = order_id # assign chain_order_id upon spawn using the first order_id
+            order_record['tombstone']: bool = False
+            
+            bundle = (conn, symbol_name, order_record)
+            
+            # save order in the registries
+            self._chain_order_registry[order_id].append(order_id)
+            self._order_registry[order_id] = bundle
+            self._account_order_registry[account_id].add(order_id)
+            
+            # enque in the format of conn
+            order_queue: deque = self._order_pool_registry[symbol_name]
+            order_queue.append(bundle)
+                
+            self.next_order_id_int()
+
+            # send ack
+            ack_msg = await self._ack(order_record, TransactionStatus.ACK_PLACE)
+    
+            await self.trade_stream_router.publish(conn, ack_msg)
+            
+        except:
+            reject_msg = await self._reject()
+    
+            await self.trade_stream_router.publish(conn, reject_msg)
         
     async def modify_order(
-            self, order_record: dict[str, Any],
-        ) -> bool:
-        new_order_id = "ord_id_"+str(self._latest_order_ids_int)
-        
-        old_order_id = order_record["order_id"]
-        chain_order_id = order_record["chain_order_id"]
-        
-        new_order = self._order_registry[old_order_id][2]
-        # replace each items with the value in the modify_order
-        for key, value in order_record.items():
-            new_order[key] = value 
+            self, conn: Hashable, order_record: dict[str, Any],
+        ) -> None:
+        try:
+            new_order_id = "ord_id_"+str(self._latest_order_id_int)
             
-        new_order["order_id"] = new_order_id 
-        self._order_registry[new_order_id] =new_order
-        
-        self._chain_order_registry[chain_order_id].append(
-            "ord_id_"+str(new_order_id)
-            )
-        self._order_pool_registry[old_order_id] 
-        
-        # !!! send ack
-        await self._ack()
+            old_order_id = order_record["order_id"]
+            chain_order_id = order_record["chain_order_id"]
+            symbol_name = self.symbol_registry.get_contract_ids(order_record["contract_id"])
+            
+            new_order = self._order_registry[old_order_id][2]
+            
+            # replace each items with the value in the modify_order
+            for key, value in order_record.items():
+                new_order[key] = value 
+                
+            new_order["order_id"] = new_order_id 
+            self._order_registry[new_order_id] = (conn, symbol_name, new_order)
+            
+            self._chain_order_registry[chain_order_id].append(new_order_id)
+            self._order_registry[old_order_id]["tombstone"] = True
+            
+            self.next_order_id_int()
 
-        self.next_order_id_int()
-
-    async def cancel_order(self, order_record: dict[str, Any]):
-        order_id, account_id = order_record["order_id"], order_record['account_id']
-        
-        # Lazy deletion forthe cleanup later in the matcher queue
-        self._order_registry[order_id][2]["tombstone"] = True
-        del self._order_registry[order_id]
-        
-        self._account_order_registry[account_id].discard(order_id)
-
-        # send ack
-        await self._ack()
-        
-        self.next_order_id_int()
-
-
-    async def cancel_all_orders(self, account_id: str):
+            ack_msg = await self._ack(order_record, TransactionStatus.IN_MODIFY)
+            await self.trade_stream_router.publish(conn, ack_msg)
     
-        for order_id in self._account_order_registry[account_id]:
+        except:
+            reject_msg = await self._reject(order_record, TransactionStatus.REJECT_MODIFY)
+            await self.trade_stream_router.publish(conn, reject_msg)
+            
+    async def cancel_order(self, conn: Hashable, order_record: dict[str, Any]) -> None:
+        try:
+            order_id, account_id = order_record["order_id"], order_record['account_id']
+            
+            # Lazy deletion forthe cleanup later in the matcher queue
             self._order_registry[order_id][2]["tombstone"] = True
             del self._order_registry[order_id]
             
-        self._account_order_registry[account_id].clear()
-            
-        # send ack
+            self._account_order_registry[account_id].discard(order_id)
+
+            # send ack
+            ack_msg = await self._ack(order_record, TransactionStatus.IN_CANCEL)
+            await self.trade_stream_router.publish(conn, ack_msg)        
+        except:
+            reject_msg = await self._reject()
+            await self.trade_stream_router.publish(conn, reject_msg)
+
+    async def cancel_all_orders(
+            self, conn: Hashable, order_record: dict[str, Any]
+        ) -> None:
+        try:
+            for account_id in order_record["account_ids"]:
+                for order_id in self._account_order_registry[account_id]:
+                    self._order_registry[order_id][2]["tombstone"] = True
+                    del self._order_registry[order_id]
+                    
+                    # send ack
+                    ack_msg = await self._ack(order_record, TransactionStatus.IN_CANCEL)
+                    await self.trade_stream_router.publish(conn, ack_msg)
+    
+                self._account_order_registry[account_id].clear()
+        except:...   
+
+    def liquidate_all(
+            self, conn: Hashable, account_id: str, order_record: dict[str, Any]
+        ) -> None:
+        try:
+            live_positions = self._account_position_registry[account_id] #{symbol_name: qty}
+            for symbol_name, qty in live_positions.items():
+                amount = - 1* qty
+                
+                side = Order.Side.SIDE_SELL if qty > 0 else Order.Side.SIDE_BUY
+                
+                # make a new MKT order so that _fill() in the matcher_loop 
+                # can fill the orders
+                order_record = {
+                    "request_type": "new_order",
+                    "account_id": account_id,
+                    "order_id": "ord_id_"+ str(self._latest_order_id_int),
+                    "chain_order_id": "ord_id_"+ str(self._latest_order_id_int),
+                    "contract_id": self.symbol_registry.get_contract_ids(symbol_name),
+                    "cl_order_id": "cl_order_id", # place holder
+                    "side": side,
+                    "order_type": Order.OrderType.ORDER_TYPE_MKT,
+                    "duration": Order.Duration.DURATION_GTC,
+                    "scaled_limit_price": None,
+                    "scaled_stop_price":  None,
+                    "qty": amount,
+                    "tombstone": False
+                 }
+                self.next_order_id_int()
+    
+                self._order_pool_registry[symbol_name].append((conn, symbol_name, order_record))
+        except:...
         
-    async def liquidate_all(self, account_id:str, order_record):
-        for key, value in self._account_position_registry[account_id].items():
-            amount = - 1* value
-            
-            await self._fill(order_record) #!!! sort out the order filling mechanism later
-        
-    async def go_flat(self, account_id: str, order_record):
-        await self.cancel_all_orders(account_id)
-        await self.liquidate_all(account_id, order_record)
+    async def go_flat(self, conn: Hashable, account_id,  order_record):
+        await self.cancel_all_orders(conn, order_record)
+        self.liquidate_all(account_id, order_record)
     
     async def suspend_order(self):...
     async def activate_order(self):...
@@ -835,6 +888,10 @@ class FakeServerBrainCQG(ServerBrain):
                     )
                 return sym_rp
         return
+    
+    # =================================================================
+    # =================================================================
+    # =================================================================
         
     # ---------------- Realtime Market ----------------
     async def _mkt_data_status_response(self, client_msg: ClientMsg) -> ServerMsg | None:

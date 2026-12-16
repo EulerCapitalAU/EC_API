@@ -252,7 +252,7 @@ class FakeExchangeServerCQG:
                     order_records: dict[str, Any] = parse_client_order_request(client_msg)
 
                     for order_record in order_records:
-                        self.brain.order_request_handle(conn, order_record)
+                        await self.brain.order_request_handle(conn, order_record)
                         
                 else:
                     server_msg = await self.response_logic(client_msg)
