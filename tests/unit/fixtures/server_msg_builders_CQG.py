@@ -461,10 +461,40 @@ def build_go_flat_statuses_server_msg(
 
 
 # -----------------------
+ORDER_STATUS_TO_TRANSACTIONS = {
+    OrderStatus.IN_TRANSIT:   [TransactionStatus.IN_TRANSIT],
+    OrderStatus.REJECTED:     [TransactionStatus.REJECTED],
+    OrderStatus.WORKING:      [TransactionStatus.ACK_PLACE, TransactionStatus.ACK_MODIFY,
+                                TransactionStatus.REJECT_CANCEL, TransactionStatus.REJECT_MODIFY],
+    OrderStatus.EXPIRED:      [TransactionStatus.EXPIRED],
+    OrderStatus.IN_CANCEL:    [TransactionStatus.IN_CANCEL],
+    OrderStatus.CANCELLED:    [TransactionStatus.ACK_CANCEL],
+    OrderStatus.IN_MODIFY:    [TransactionStatus.IN_MODIFY],
+    OrderStatus.FILLED:       [TransactionStatus.FILL],
+    OrderStatus.SUSPENDED:    [TransactionStatus.SUSPEND],
+    OrderStatus.ACTIVEAT:     [TransactionStatus.ACTIVEAT],
+    OrderStatus.DISCONNECTED: [TransactionStatus.DISCONNECT],
+}
+TRANSACTION_TO_ORDER_STATUS = {
+    TransactionStatus.IN_TRANSIT:    OrderStatus.IN_TRANSIT,
+    TransactionStatus.REJECTED:      OrderStatus.REJECTED,
+    TransactionStatus.ACK_PLACE:     OrderStatus.WORKING,
+    TransactionStatus.EXPIRED:       OrderStatus.EXPIRED,
+    TransactionStatus.IN_CANCEL:     OrderStatus.IN_CANCEL,
+    TransactionStatus.ACK_CANCEL:    OrderStatus.CANCELLED,
+    TransactionStatus.REJECT_CANCEL: OrderStatus.WORKING,   # order unchanged, reject logged in transaction_statuses only
+    TransactionStatus.IN_MODIFY:     OrderStatus.IN_MODIFY,
+    TransactionStatus.ACK_MODIFY:    OrderStatus.WORKING,
+    TransactionStatus.REJECT_MODIFY: OrderStatus.WORKING,   # same reasoning as REJECT_CANCEL
+    TransactionStatus.FILL:          OrderStatus.FILLED,    # assumes full fill only; revisit if partial fills get modeled
+    TransactionStatus.SUSPEND:       OrderStatus.SUSPENDED,
+    TransactionStatus.ACTIVEAT:      OrderStatus.ACTIVEAT,
+    TransactionStatus.DISCONNECT:    OrderStatus.DISCONNECTED,
+}
+
 def build_order_statuses_flexible_server_msg(        
         server_msg: ServerMsg,
         sub_ids: list[int],
-        res: OrderStatus,
         order_id: str,
         chain_order_id: str,
         scaled_avg_fill_price: int,
@@ -474,10 +504,12 @@ def build_order_statuses_flexible_server_msg(
     )-> ServerMsg:
     order_statuses = server_msg.order_statuses.add()
     
+    order_statuses.transaction_statuses.extend(make_transaction_statuses(transaction_params))
+
     # ----
     for sub_id in sub_ids:
         order_statuses.subscription_ids.append(sub_id)
-    order_statuses.status = res
+    order_statuses.status = TRANSACTION_TO_ORDER_STATUS[transaction_params[-1]["status"]]
     order_statuses.order_id = order_id
     order_statuses.chain_order_id = chain_order_id
     order_statuses.status_utc_timestamp.FromDatetime(datetime.now())
@@ -491,29 +523,11 @@ def build_order_statuses_flexible_server_msg(
     order_statuses.fill_qty.significand = qty_s
     order_statuses.fill_qty.exponent = qty_e
     
-    
-    order_statuses.transaction_statuses.extend(make_transaction_statuses(transaction_params))
-    #----
-    #transaction_statuses = order_statuses.transaction_statuses.add()
-    #transaction_statuses.status = TransactionStatus.Status.IN_TRANSIT
-    #transaction_statuses.trans_id = 2
-    #transaction_statuses.trans_utc_timestamp.FromDatetime(datetime.now())
-    #transaction_statuses.cl_order_id = "cl_order_id_1"
-    #
-    #----
-    #trades = transaction_statuses.trades.add()
-    #trades.trade_id = "trade_id_1"
-    #trades.contract_id = contract_id
-    #trades.statement_date = int(datetime.now().timestamp())
-    #trades.trade_utc_timestamp.FromDatetime(datetime.now())
-   # 
-    #trades.scaled_price = 1000 #price = round(price_correct / correct_price_scale)
-    #trades.price_correct = 100100
-    #trades.side = Ord.Side.SIDE_BUY
     # ----
     order_statuses.entered_by_user = "user_A"
     order_statuses.first_statement_date = int(datetime.now().timestamp())
-    
+    return server_msg
+
 def make_transaction_statuses(
         params: list[dict[str, Any]]
     ) -> list[TransSts]:
@@ -524,8 +538,10 @@ def make_transaction_statuses(
     for para in params:
         transaction_status = TransSts()
         transaction_status.status = para["status"]
-        transaction_status.trans_utc_timestamp = para["trans_utc_timestamp"]
+        transaction_status.trans_id = para["trans_id"]
+        transaction_status.trans_utc_timestamp.FromDatetime(para["trans_utc_timestamp"])
         transaction_status.cl_order_id = para["cl_order_id"]
+        
         
         qty_s, qty_e =  to_significand_sint64_exponent_sint32(para["fill_qty"])
 
@@ -540,6 +556,19 @@ def make_transaction_statuses(
 
         res.append(transaction_status)
     return res
+
+# =============================================================================
+# 
+# def write_to_order_status(order_status:Ordsts, trans_event_param):
+#     # append new transaction to the log, and mutate the order_status' state
+#     # single event use
+#     order_status.transaction_statuses.extend(
+#         make_transaction_statuses(trans_event_param)
+#         )
+#     
+#     order_status.status = TRANSACTION_TO_ORDER_STATUS[trans_event_param["status"]]
+#     ...
+# =============================================================================
 
 ### ---- Market Data ----
 # (1) market_data_subscription_statuses (v)
