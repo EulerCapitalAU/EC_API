@@ -569,15 +569,17 @@ class FakeServerBrainCQG(ServerBrain):
                         del self._order_registry[order_record["order_id"]]
                         continue 
                     
-                    if self._is_marketable(order_record, cur_tick): # new_order only
-                        trade_result_msg = await self._fill(order_record, cur_tick)
-                        await self.trade_stream_router.publish(conn, trade_result_msg)
-                        
-                    elif self._is_modifiable(order_record): # modify_order                        
+                    if self._is_modifiable(order_record): # modify_order                        
                         mod_result_msg = await self._ack_reject(
                             order_record, TransactionStatus.ACK_MODIFY
                             )
                         await self.trade_stream_router.publish(conn, mod_result_msg)
+                        order_record["pending_modify_ack"] = False
+
+                    
+                    if self._is_marketable(order_record, cur_tick): # new_order only
+                        trade_result_msg = await self._fill(order_record, cur_tick)
+                        await self.trade_stream_router.publish(conn, trade_result_msg)
 
                     else: # reinsert back into the waiting queue
                         order_queue.appendleft(order_record)
@@ -809,60 +811,55 @@ class FakeServerBrainCQG(ServerBrain):
     async def cancel_all_orders(
             self, conn: Hashable, order_record: dict[str, Any]
         ) -> None:
-        try:
-            for account_id in order_record["account_ids"]:
-                for order_id in list(self._account_order_registry[account_id]):
-                    ref_order_record = self._order_registry[order_id][2]
-                    
-                    await self.cancel_order(conn, ref_order_record)
-        except:...   
+        for account_id in order_record["account_ids"]:
+            for order_id in list(self._account_order_registry[account_id]):
+                ref_order_record = self._order_registry[order_id][2]
+                
+                await self.cancel_order(conn, ref_order_record)
 
     def liquidate_all(
             self, conn: Hashable, account_id: str, order_record: dict[str, Any]
         ) -> None:
-        try:
-            live_positions = self._account_position_registry[account_id] #{symbol_name: qty}
-            for symbol_name, qty in live_positions.items():
-                amount = - 1* qty
-                
-                side = Order.Side.SIDE_SELL if qty > 0 else Order.Side.SIDE_BUY
-                
-                # make a new MKT order so that _fill() in the matcher_loop 
-                # can fill the orders
-                order_record = {
-                    "request_type": "new_order",
-                    "account_id": account_id,
-                    "order_id": "ord_id_"+ str(self._latest_order_id_int),
-                    "chain_order_id": "ord_id_"+ str(self._latest_order_id_int),
-                    "contract_id": self.symbol_registry.get_contract_ids(symbol_name),
-                    "cl_order_id": "cl_order_id", # place holder
-                    "side": side,
-                    "order_type": Order.OrderType.ORDER_TYPE_MKT,
-                    "duration": Order.Duration.DURATION_GTC,
-                    "scaled_limit_price": None,
-                    "scaled_stop_price":  None,
-                    "qty": amount,
-                    "tombstone": False,
-                    "transaction_statuses": [{
-                        "status": TransactionStatus.IN_TRANSIT,
-                        "trans_id": self._latest_trans_id_int,
-                        "trans_utc_timestamp": order_record.get("trans_utc_timestamp") \
-                            if order_record.get("trans_utc_timestamp") is not None \
-                                else int(datetime.now().timestamp()),
-                        "cl_order_id": order_record["cl_order_id"],
-                        "fill_qty": 0,
-                        "scaled_fill_price": None
-                        }]
-                    }
-                 
-                self.next_trans_id_int()
-                self.next_order_id_int()
-    
-                self._order_pool_registry[symbol_name].append(
-                    (conn, symbol_name, order_record)
-                    )
-        except:...
-        
+        live_positions = self._account_position_registry[account_id] #{symbol_name: qty}
+        for symbol_name, qty in live_positions.items():
+            amount = - 1* qty
+            
+            side = Order.Side.SIDE_SELL if qty > 0 else Order.Side.SIDE_BUY
+            
+            # make a new MKT order so that _fill() in the matcher_loop 
+            # can fill the orders
+            order_record = {
+                "request_type": "new_order",
+                "account_id": account_id,
+                "order_id": "ord_id_"+ str(self._latest_order_id_int),
+                "chain_order_id": "ord_id_"+ str(self._latest_order_id_int),
+                "contract_id": self.symbol_registry.get_contract_ids(symbol_name),
+                "cl_order_id": "cl_order_id", # place holder
+                "side": side,
+                "order_type": Order.OrderType.ORDER_TYPE_MKT,
+                "duration": Order.Duration.DURATION_GTC,
+                "scaled_limit_price": None,
+                "scaled_stop_price":  None,
+                "qty": amount,
+                "tombstone": False,
+                "transaction_statuses": [{
+                    "status": TransactionStatus.IN_TRANSIT,
+                    "trans_id": self._latest_trans_id_int,
+                    "trans_utc_timestamp": order_record.get("trans_utc_timestamp") \
+                        if order_record.get("trans_utc_timestamp") is not None \
+                            else int(datetime.now().timestamp()),
+                    "cl_order_id": order_record["cl_order_id"],
+                    "fill_qty": 0,
+                    "scaled_fill_price": None
+                    }]
+                }
+             
+            self.next_trans_id_int()
+            self.next_order_id_int()
+
+            self._order_pool_registry[symbol_name].append(
+                (conn, symbol_name, order_record)
+                )        
         
     async def go_flat(self, conn: Hashable, account_id: str,  order_record: dict[str,Any]):
         await self.cancel_all_orders(conn, order_record)
