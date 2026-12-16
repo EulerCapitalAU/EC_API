@@ -351,36 +351,7 @@ class FakeServerBrainCQG(ServerBrain):
             case _:
                 logger.warning()
                 pass
-            
-    async def order_request_handle(self, conn: Hashable, order_record: dict[str, Any]):
-        match order_record['request_type']:
-            case "new_order": 
-                symbol_name = self.symbol_registry.get_symbol_name(order_record["contract_id"])
-                await self.add_new_order(conn, symbol_name, order_record)
-                
-            case "modify_order":
-                await self.modify_order(conn, order_record)
-
-            case "cancel_order":
-                await self.cancel_order(conn, order_record)
-                
-            case "cancel_all_orders":
-                await self.cancel_all_orders(conn, order_record)
                     
-            case "liquidate_all":
-                for account_id in order_record["account_ids"]:
-                    self.liquidate_all(account_id, order_record)
-            
-            case "go_flat":
-                for account_id in order_record["account_ids"]:
-                    await self.go_flat(conn, order_record)
-                
-            case "suspend_order":...
-            case "activate_order":...
-            
-            case _:
-                logger.warning(f"Invalid request type: {order_record['request_type']}.")
-        
     # ================ Exchange's Tasks ================
     def register_symbol_and_tape(
             self, symbol_name: str, 
@@ -417,8 +388,9 @@ class FakeServerBrainCQG(ServerBrain):
             
         for task in self._trade_matchers_registry.values():
             task.cancel()
-
-    # ---------- Data Related ----------
+            
+    # ==================================
+    # ========== Data Related ==========
     def spawn_mkt_data_stream(
             self, symbol_name:int,
             out_queue: asyncio.Queue
@@ -517,7 +489,37 @@ class FakeServerBrainCQG(ServerBrain):
             )
         return server_msg
     
-    # ---------- Trade Related ----------
+    # ==================================
+    # ========= Trade Related ==========
+    async def order_request_handle(self, conn: Hashable, order_record: dict[str, Any]):
+        match order_record['request_type']:
+            case "new_order": 
+                symbol_name = self.symbol_registry.get_symbol_name(order_record["contract_id"])
+                await self.add_new_order(conn, symbol_name, order_record)
+                
+            case "modify_order":
+                await self.modify_order(conn, order_record)
+
+            case "cancel_order":
+                await self.cancel_order(conn, order_record)
+                
+            case "cancel_all_orders":
+                await self.cancel_all_orders(conn, order_record)
+                    
+            case "liquidate_all":
+                for account_id in order_record["account_ids"]:
+                    self.liquidate_all(conn, account_id, order_record)
+            
+            case "go_flat":
+                for account_id in order_record["account_ids"]:
+                    await self.go_flat(conn, account_id, order_record)
+                
+            case "suspend_order":...
+            case "activate_order":...
+            
+            case _:
+                logger.warning(f"Invalid request type: {order_record['request_type']}.")
+
     def spawn_trade_update_loop(
             self, conn: str, out_queue: asyncio.Queue
         ) -> tuple[asyncio.Queue, asyncio.Task]:
@@ -560,10 +562,15 @@ class FakeServerBrainCQG(ServerBrain):
                         continue # Delete 
                     
                     if self._is_marketable(order_record, cur_tick):
-                        trade_result_msg = await self._fill(order_record, cur_tick)   # deliver
+                        # new_order
+                        trade_result_msg = await self._fill(order_record, cur_tick)
                         await self.trade_stream_router.publish(conn, trade_result_msg)
                         
-                    if self._is_modifiable(order_record):...# _ack() for mod orders
+                    elif self._is_modifiable(order_record):
+                        # modify_order, cancel_order, cancel_all
+                        status = None #!!! branches here
+                        mod_result_msg = await self._ack(order_record, status)
+                        await self.trade_stream_router.publish(conn, mod_result_msg)
 
                     else: # reinsert back into the waiting queue
                         order_queue.appendleft(order_record)
@@ -572,7 +579,7 @@ class FakeServerBrainCQG(ServerBrain):
             logger.warning(str(e))
 
     # --------- Trade Logic and CQG Msg generation
-    def _is_modifiable(self) -> bool:...
+    def _is_modifiable(self, order_record: dict[str, Any]) -> bool:...
     def _is_marketable(self, order_record: dict[str, Any], cur_tick: int) -> bool:
         # check if the sitting order is triggered 
         ...
@@ -623,15 +630,16 @@ class FakeServerBrainCQG(ServerBrain):
                          "scaled_fill_price": price
                         })
                         
-                    self.next_trans_id()
+                    self.next_trans_id_int()
 
             case _:
                 logger.warning(f"Invalid order_type: {order_record['order_type']}")
                 
         # bookkeeping. Position tracking
         account_id = order_record["account_id"]
-        symbol_name = self.symbol_registry.get_contract_ids(order_record["contract_id"])
+        symbol_name = self.symbol_registry.get_symbol_name(order_record["contract_id"])
         
+        # !!! branches to handle buy/sell sides
         self._account_position_registry[account_id][symbol_name] += order_record['qty']
         
         #match order_record["request_type"]:
@@ -658,7 +666,7 @@ class FakeServerBrainCQG(ServerBrain):
             trade_result = build_go_flat_statuses_server_msg(
                 ServerMsg(),
                 res = GFltStatus.StatusCode.STATUS_CODE_COMPLETED,
-                request_id = self._mid(),
+                request_id = self.mid(),
                 account_id = order_record["account_id"]
                 )
         # send complete msg
@@ -671,15 +679,29 @@ class FakeServerBrainCQG(ServerBrain):
         try:
             # make a unique order_id
             order_id = "ord_id_"+ str(self._latest_order_id_int)
+            self.next_order_id_int()
+
             account_id = order_record["account_id"]
             
+            # adding new fields to the record
             order_record["order_id"]: str = order_id
             order_record["chain_order_id"]: str = order_id # assign chain_order_id upon spawn using the first order_id
             order_record['tombstone']: bool = False
-            
-            bundle = (conn, symbol_name, order_record)
+            order_record["transaction_statuses"]: list = [{
+                "status": TransactionStatus.IN_TRANSIT,
+                "trans_id": self._latest_trans_id_int,
+                "trans_utc_timestamp": order_record.get("trans_utc_timestamp") \
+                    if order_record.get("trans_utc_timestamp") is not None \
+                        else int(datetime.now().timestamp()),
+                "cl_order_id": order_record["cl_order_id"],
+                "fill_qty": 0,
+                 "scaled_fill_price": None
+            }]
+            self.next_trans_id_int()
             
             # save order in the registries
+            bundle = (conn, symbol_name, order_record)
+
             self._chain_order_registry[order_id].append(order_id)
             self._order_registry[order_id] = bundle
             self._account_order_registry[account_id].add(order_id)
@@ -688,8 +710,6 @@ class FakeServerBrainCQG(ServerBrain):
             order_queue: deque = self._order_pool_registry[symbol_name]
             order_queue.append(bundle)
                 
-            self.next_order_id_int()
-
             # send ack
             ack_msg = await self._ack(order_record, TransactionStatus.ACK_PLACE)
     
@@ -704,23 +724,22 @@ class FakeServerBrainCQG(ServerBrain):
             self, conn: Hashable, order_record: dict[str, Any],
         ) -> None:
         try:
-            new_order_id = "ord_id_"+str(self._latest_order_id_int)
-            
             old_order_id = order_record["order_id"]
-            chain_order_id = order_record["chain_order_id"]
-            symbol_name = self.symbol_registry.get_contract_ids(order_record["contract_id"])
-            
-            new_order = self._order_registry[old_order_id][2]
+            new_order = dict(self._order_registry[old_order_id][2]) # make a copy here
+
+            chain_order_id = new_order["chain_order_id"]
+            symbol_name = self.symbol_registry.get_symbol_name(new_order["contract_id"])
             
             # replace each items with the value in the modify_order
             for key, value in order_record.items():
                 new_order[key] = value 
                 
+            new_order_id = "ord_id_"+str(self._latest_order_id_int)
             new_order["order_id"] = new_order_id 
             self._order_registry[new_order_id] = (conn, symbol_name, new_order)
             
             self._chain_order_registry[chain_order_id].append(new_order_id)
-            self._order_registry[old_order_id]["tombstone"] = True
+            self._order_registry[old_order_id][2]["tombstone"] = True # to,bstone the old copy
             
             self.next_order_id_int()
 
@@ -789,22 +808,36 @@ class FakeServerBrainCQG(ServerBrain):
                     "scaled_limit_price": None,
                     "scaled_stop_price":  None,
                     "qty": amount,
-                    "tombstone": False
-                 }
+                    "tombstone": False,
+                    "transaction_statuses": [{
+                        "status": TransactionStatus.IN_TRANSIT,
+                        "trans_id": self._latest_trans_id_int,
+                        "trans_utc_timestamp": order_record.get("trans_utc_timestamp") \
+                            if order_record.get("trans_utc_timestamp") is not None \
+                                else int(datetime.now().timestamp()),
+                        "cl_order_id": order_record["cl_order_id"],
+                        "fill_qty": 0,
+                        "scaled_fill_price": None
+                        }]
+                    }
+                 
+                self.next_trans_id_int()
                 self.next_order_id_int()
     
                 self._order_pool_registry[symbol_name].append((conn, symbol_name, order_record))
         except:...
         
-    async def go_flat(self, conn: Hashable, account_id,  order_record):
+    async def go_flat(self, conn: Hashable, account_id: str,  order_record: dict[str,Any]):
         await self.cancel_all_orders(conn, order_record)
-        self.liquidate_all(account_id, order_record)
+        self.liquidate_all(conn, account_id, order_record)
     
     async def suspend_order(self):...
     async def activate_order(self):...
     
     # ================ CQG Msg Handling ================
     # ---------------- Sessions ----------------
+    def session_request_handle(self):...
+    
     async def _logon_response(self, client_msg: ClientMsg) -> ServerMsg | None:
         if self.success_decisions.get("logon") is not None:
             if self.success_decisions['logon']:
@@ -843,8 +876,8 @@ class FakeServerBrainCQG(ServerBrain):
                     )
                 return server_msg
         
-    async def _ping_response(self, client_msg: ClientMsg) -> ServerMsg | None:
-        return build_ping_server_msg(ServerMsg(), token= str(self.mid))
+    async def _ping(self, client_msg: ClientMsg) -> ServerMsg | None:
+        return build_ping_server_msg(ClientMsg(), token= str(self.mid()))
 
 
     async def _pong_response(self, client_msg: ClientMsg) -> ServerMsg | None:
@@ -855,6 +888,8 @@ class FakeServerBrainCQG(ServerBrain):
         )
     
     # ---------------- Metadata ----------------
+    def medtadata_request_handle(self):...
+
     async def _sym_res_response(self, client_msg: ClientMsg, **kwargs) -> ServerMsg | None:
         if self.success_decisions.get("information_requests") is not None:
             sym = client_msg.information_requests[0].symbol_resolution_request.symbol
