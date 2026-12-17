@@ -29,7 +29,10 @@ from EC_API.exceptions import (
     MaxSubscribersExceededError,
     SymbolNotInRegistryError,
     UnknownSubscriptionError, 
-    SubscriptionQueueMismatchError
+    SubscriptionQueueMismatchError,
+    # --- Server side Error
+    OrderNotFoundError,
+    AccountNotFoundError
     )
 from tests.unit.fixtures.server_msg_builders_CQG import (
     # --- Session + Metadatat
@@ -54,7 +57,12 @@ from tests.unit.fixtures.server_msg_builders_CQG import (
     )
 from tests.servers.brains import ServerBrain
 from tests.servers.tape import SourceTape, GBMTape
-
+# =============================================================================
+#   (2) mechanism of _fill() tightening
+#   (4) error path handling
+#   (5) is_marketable() logic work from scratch
+#   (6) session-related basic functions implementation.
+# =============================================================================
 logger = logging.getLogger(__name__)
 
 TAPE_MAP = {
@@ -137,6 +145,7 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
         if request().HasField("new_order"):
             res.append({
                 "request_type": "new_order",
+                "request_id": request.request_id,
                 "account_id": request.new_order.order.account_id,
                 "contract_id": request.new_order.order.contract_id,
                 "cl_order_id": request.new_order.order.cl_order_id,
@@ -156,6 +165,7 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
         if request().HasField("modify_order"):
             res.append({
                 "request_type": "modify_order",
+                "request_id": request.request_id,
                 "order_id": request.modify_order.order_id,
                 "account_id": request.modify_order.account_id,
                 "orig_cl_order_id": request.modify_order.orig_cl_order_id,
@@ -175,6 +185,7 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
         if request().HasField("cancel_order"):
             res.append({
                 "request_type": "cancel_order",
+                "request_id": request.request_id,
                 "order_id": request.cancel_order.order_id,
                 "account_id": request.cancel_order.account_id,
                 "orig_cl_order_id": request.cancel_order.orig_cl_order_id,
@@ -185,6 +196,7 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
             
             res.append({
                 "request_type": "cancel_all_orders",
+                "request_id": request.request_id,
                 "cl_order_id": request.cancel_all_orders.cl_order_id,
                 "account_ids": [account_order_filter.account_id \
                     for account_order_filter in request.cancel_all_orders.account_order_filters]
@@ -193,6 +205,7 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
         if request().HasField("liquidate_all"):
             res.append({
                 "request_type": "liquidate_all",
+                "request_id": request.request_id,
                 "account_ids": [account_position_filter.account_id \
                     for account_position_filter in request.liquidate_all.account_position_filters]
             })
@@ -200,17 +213,20 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
         if request().HasField("go_flat"):
             res.append({
                 "request_type": "go_flat",
+                "request_id": request.request_id,
                 "account_ids": request.go_flat.account_ids
             })
             
         if request().HasField("suspend_order"):
             res.append({
                 "request_type": "suspend_order",
+                "request_id": request.request_id,
             })
         
         if request().HasField("activate_order"):
             res.append({
                 "request_type": "activate_order",
+                "request_id": request.request_id,
             })
             
     return res
@@ -247,10 +263,11 @@ class FakeServerBrainCQG(ServerBrain):
         self._trade_matchers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task) # for trade matching
         
         self._chain_order_registry: dict[str, list[str]] = defaultdict(list) # chain_order_id -> [order_id, ...]
-        self._order_pool_registry: dict[str, deque[tuple[Hashable, ClientMsg]]] = defaultdict(deque) # symbol_name:\->queue[(conn, symbol_name, client_msg)]
         self._order_registry: dict[str, dict[str, Any]] = defaultdict(dict) # order_id -> order_record
         self._account_order_registry: dict[str, set[str]] = defaultdict(set) # accoount_id -> set(order_id)
         self._account_position_registry: dict[str, dict[str, int]] = defaultdict(dict) # account_id -> {symbol_name: qty}
+        
+        self._order_pool_registry: dict[str, deque[tuple[Hashable, ClientMsg]]] = defaultdict(deque) # symbol_name:\->queue[(conn, symbol_name, client_msg)]
         
         self._latest_order_id_int: int = 0
         self._latest_trans_id_int: int = 0
@@ -515,6 +532,7 @@ class FakeServerBrainCQG(ServerBrain):
                     await self.go_flat(conn, account_id, order_record)
                 
             case "suspend_order":...
+            
             case "activate_order":...
             
             case _:
@@ -560,7 +578,7 @@ class FakeServerBrainCQG(ServerBrain):
                     conn, symbol_name, order_record = order_queue.pop()
                     if order_record["tombstone"]:
                         # Delete tombstoned entries from the order pool
-                        cancel_result_msg = await self._ack_reject(
+                        cancel_result_msg = await self._ack(
                             order_record, TransactionStatus.ACK_CANCEL
                             )
                         await self.trade_stream_router.publish(
@@ -569,12 +587,12 @@ class FakeServerBrainCQG(ServerBrain):
                         del self._order_registry[order_record["order_id"]]
                         continue 
                     
-                    if self._is_modifiable(order_record): # modify_order                        
-                        mod_result_msg = await self._ack_reject(
-                            order_record, TransactionStatus.ACK_MODIFY
-                            )
-                        await self.trade_stream_router.publish(conn, mod_result_msg)
-                        order_record["pending_modify_ack"] = False
+                   # if self._is_modifiable(order_record): # modify_order                        
+                   #     mod_result_msg = await self._ack_reject(
+                   #         order_record, TransactionStatus.ACK_MODIFY
+                   #         )
+                   #     await self.trade_stream_router.publish(conn, mod_result_msg)
+                   #     order_record["pending_modify_ack"] = False
 
                     
                     if self._is_marketable(order_record, cur_tick): # new_order only
@@ -588,13 +606,13 @@ class FakeServerBrainCQG(ServerBrain):
             logger.warning(str(e))
 
     # --------- Trade Logic and CQG Msg generation
-    def _is_modifiable(self, order_record: dict[str, Any]) -> bool:
-        if not order_record["pending_modify_ack"]:
-            return False
-        
-        ...
-        # check if the order has the necessary fields, types
-        return True
+    #def _is_modifiable(self, order_record: dict[str, Any]) -> bool:
+    #    if not order_record["pending_modify_ack"]:
+    #        return False
+    #    
+    #    ...
+    #    # check if the order has the necessary fields, types
+    #    return True
     
     def _is_marketable(self, order_record: dict[str, Any], cur_tick: int) -> bool:
         if order_record["request_type"] != "new_order":
@@ -604,8 +622,9 @@ class FakeServerBrainCQG(ServerBrain):
 
         return True
     
-    async def _ack_reject(
-        self, order_record: dict[str, Any], event_type: TransactionStatus.Status) -> ServerMsg:
+    async def _ack(
+            self, order_record: dict[str, Any], event_type: TransactionStatus.Status
+        ) -> ServerMsg:
         # ---- ack or reject ----
         # Find orders in the registry
         chain_order_id = self._order_registry[order_record["order_id"]][2]["chain_order_id"]
@@ -634,13 +653,21 @@ class FakeServerBrainCQG(ServerBrain):
             qty = None,
             transaction_params = transaction_params
         )
-            
+    
+    async def _reject(
+            self, request_id, event_type: TransactionStatus.Status
+        ) -> ServerMsg:       
+        # For order reject specifically
+        return build_order_request_rejects_server_msg(
+            ServerMsg(), request_id = request_id
+            )
+    
     async def _fill(self, order_record: dict[str, Any], cur_tick: int) -> ServerMsg:
         # !!! UNFINISHED
         # Used For Successful fill for: NEW_ORDER, LIQUIDATE_ORDER, GO_FLAT
         # Only called in the _matcher_loop
         # Choose how to fill the order. publish to trade update queue keyed by connection
-        
+        # we assume there is only one fill_cnt since we omitted slippage
         match order_record["order_type"]:
             case Order.OrderType.ORDER_TYPE_LMT:
                 price = order_record["scaled_limit_price"]
@@ -749,63 +776,87 @@ class FakeServerBrainCQG(ServerBrain):
             order_queue.append(bundle)
                 
             # send ack
-            ack_msg = await self._ack_reject(order_record, TransactionStatus.ACK_PLACE)
+            ack_msg = await self._ack(order_record, TransactionStatus.ACK_PLACE)
             await self.trade_stream_router.publish(conn, ack_msg)
             
         except:
-            reject_msg = await self._ack_reject(order_record, TransactionStatus.REJECTED)
+            reject_msg = await self._reject(
+                order_record["request_id"], TransactionStatus.REJECTED
+                )
     
             await self.trade_stream_router.publish(conn, reject_msg)
         
     async def modify_order(
             self, conn: Hashable, order_record: dict[str, Any],
         ) -> None:
-        # !!! rework here. keep it one object
-        try:
-            old_order_id = order_record["order_id"]
-            new_order = dict(self._order_registry[old_order_id][2]) # make a copy here
+        
+        is_modified: bool = False
+        old_order_id = order_record["order_id"]
 
-            chain_order_id = new_order["chain_order_id"]
-            symbol_name = self.symbol_registry.get_symbol_name(new_order["contract_id"])
+        try:
+            if old_order_id not in self._order_registry.keys():
+                raise OrderNotFoundError(f"order_id: {old_order_id} is not in the order registry.")
+            
+            ref_order = self._order_registry[old_order_id][2]
+
+            chain_order_id = ref_order["chain_order_id"]
+            symbol_name = self.symbol_registry.get_symbol_name(ref_order["contract_id"])
             
             # replace each items with the value in the modify_order
             for key, value in order_record.items():
                 if key == "request_type":
                     continue
-                new_order[key] = value 
+                ref_order[key] = value 
                 
             new_order_id = "ord_id_"+str(self._latest_order_id_int)
-            new_order["order_id"] = new_order_id 
-            self._order_registry[new_order_id] = (conn, symbol_name, new_order)
+            ref_order["order_id"] = new_order_id 
+            self._order_registry[new_order_id] = (conn, symbol_name, ref_order)
             
-            self._chain_order_registry[chain_order_id].append(new_order_id)
-            self._order_registry[old_order_id][2]["tombstone"] = True # to,bstone the old copy
+            self._chain_order_registry[chain_order_id].append(new_order_id)   
             
             self.next_order_id_int()
 
-            ack_msg = await self._ack_reject(order_record, TransactionStatus.IN_MODIFY)
+            ack_msg = await self._ack(ref_order, TransactionStatus.IN_MODIFY)
             await self.trade_stream_router.publish(conn, ack_msg)
             
-            order_record["pending_modify_ack"]: bool = True
-
-        except:
-            reject_msg = await self._ack_reject(order_record, TransactionStatus.REJECT_MODIFY)
+            ref_order["pending_modify_ack"]: bool = True
+            is_modified = True
+            
+        except OrderNotFoundError:
+            reject_msg = await self._reject(
+                order_record["request_id"], TransactionStatus.REJECT_MODIFY
+                )
             await self.trade_stream_router.publish(conn, reject_msg)
             
+        finally: 
+            if is_modified:
+                if ref_order["pending_modify_ack"]:
+                    mod_result_msg = await self._ack(
+                        ref_order, TransactionStatus.ACK_MODIFY
+                        )
+                    await self.trade_stream_router.publish(conn, mod_result_msg)
+                    ref_order["pending_modify_ack"] = False
+                del self._order_registry[old_order_id]
+
+
     async def cancel_order(self, conn: Hashable, order_record: dict[str, Any]) -> None:
         try:
             order_id, account_id = order_record["order_id"], order_record['account_id']
             
+            if order_id not in self._order_registry.keys():
+                raise OrderNotFoundError(f"order_id: {order_id} is not in the order registry.")
             # send ack
-            ack_msg = await self._ack_reject(order_record, TransactionStatus.IN_CANCEL)
+            ack_msg = await self._ack(order_record, TransactionStatus.IN_CANCEL)
             await self.trade_stream_router.publish(conn, ack_msg)        
 
             # Lazy deletion forthe cleanup later in the matcher queue
             self._order_registry[order_id][2]["tombstone"] = True            
             self._account_order_registry[account_id].discard(order_id)
 
-        except:
-            reject_msg = await self._ack_reject(order_record, TransactionStatus.REJECT_CANCEL)
+        except OrderNotFoundError:
+            reject_msg = await self._reject(
+                order_record["request_id"], TransactionStatus.REJECT_CANCEL
+                )
             await self.trade_stream_router.publish(conn, reject_msg)
 
     async def cancel_all_orders(
@@ -820,46 +871,54 @@ class FakeServerBrainCQG(ServerBrain):
     def liquidate_all(
             self, conn: Hashable, account_id: str, order_record: dict[str, Any]
         ) -> None:
-        live_positions = self._account_position_registry[account_id] #{symbol_name: qty}
-        for symbol_name, qty in live_positions.items():
-            amount = - 1* qty
-            
-            side = Order.Side.SIDE_SELL if qty > 0 else Order.Side.SIDE_BUY
-            
-            # make a new MKT order so that _fill() in the matcher_loop 
-            # can fill the orders
-            order_record = {
-                "request_type": "new_order",
-                "account_id": account_id,
-                "order_id": "ord_id_"+ str(self._latest_order_id_int),
-                "chain_order_id": "ord_id_"+ str(self._latest_order_id_int),
-                "contract_id": self.symbol_registry.get_contract_ids(symbol_name),
-                "cl_order_id": "cl_order_id", # place holder
-                "side": side,
-                "order_type": Order.OrderType.ORDER_TYPE_MKT,
-                "duration": Order.Duration.DURATION_GTC,
-                "scaled_limit_price": None,
-                "scaled_stop_price":  None,
-                "qty": amount,
-                "tombstone": False,
-                "transaction_statuses": [{
-                    "status": TransactionStatus.IN_TRANSIT,
-                    "trans_id": self._latest_trans_id_int,
-                    "trans_utc_timestamp": order_record.get("trans_utc_timestamp") \
-                        if order_record.get("trans_utc_timestamp") is not None \
-                            else int(datetime.now().timestamp()),
-                    "cl_order_id": order_record["cl_order_id"],
-                    "fill_qty": 0,
-                    "scaled_fill_price": None
-                    }]
-                }
-             
-            self.next_trans_id_int()
-            self.next_order_id_int()
-
-            self._order_pool_registry[symbol_name].append(
-                (conn, symbol_name, order_record)
-                )        
+        try:
+            if account_id not in self._account_position_registry.keys():
+                raise AccountNotFoundError(
+                    f"Account ID: {account_id} is not in the account position registry."
+                    )
+                
+            live_positions = self._account_position_registry[account_id] #{symbol_name: qty}
+            for symbol_name, qty in live_positions.items():
+                amount = - 1* qty
+                
+                side = Order.Side.SIDE_SELL if qty > 0 else Order.Side.SIDE_BUY
+                
+                # make a new MKT order so that _fill() in the matcher_loop 
+                # can fill the orders
+                order_record = {
+                    "request_type": "new_order",
+                    "account_id": account_id,
+                    "order_id": "ord_id_"+ str(self._latest_order_id_int),
+                    "chain_order_id": "ord_id_"+ str(self._latest_order_id_int),
+                    "contract_id": self.symbol_registry.get_contract_ids(symbol_name),
+                    "cl_order_id": "cl_order_id", # place holder
+                    "side": side,
+                    "order_type": Order.OrderType.ORDER_TYPE_MKT,
+                    "duration": Order.Duration.DURATION_GTC,
+                    "scaled_limit_price": None,
+                    "scaled_stop_price":  None,
+                    "qty": amount,
+                    "tombstone": False,
+                    "transaction_statuses": [{
+                        "status": TransactionStatus.IN_TRANSIT,
+                        "trans_id": self._latest_trans_id_int,
+                        "trans_utc_timestamp": order_record.get("trans_utc_timestamp") \
+                            if order_record.get("trans_utc_timestamp") is not None \
+                                else int(datetime.now().timestamp()),
+                        "cl_order_id": order_record["cl_order_id"],
+                        "fill_qty": 0,
+                        "scaled_fill_price": None
+                        }]
+                    }
+                 
+                self.next_trans_id_int()
+                self.next_order_id_int()
+    
+                self._order_pool_registry[symbol_name].append(
+                    (conn, symbol_name, order_record)
+                    )  
+        except AccountNotFoundError as e:
+            logger.warning(str(e))
         
     async def go_flat(self, conn: Hashable, account_id: str,  order_record: dict[str,Any]):
         await self.cancel_all_orders(conn, order_record)
