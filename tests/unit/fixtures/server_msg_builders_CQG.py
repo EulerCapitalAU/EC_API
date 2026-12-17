@@ -560,19 +560,6 @@ def make_transaction_statuses(
         res.append(transaction_status)
     return res
 
-# =============================================================================
-# 
-# def write_to_order_status(order_status:Ordsts, trans_event_param):
-#     # append new transaction to the log, and mutate the order_status' state
-#     # single event use
-#     order_status.transaction_statuses.extend(
-#         make_transaction_statuses(trans_event_param)
-#         )
-#     
-#     order_status.status = TRANSACTION_TO_ORDER_STATUS[trans_event_param["status"]]
-#     ...
-# =============================================================================
-
 ### ---- Market Data ----
 # (1) market_data_subscription_statuses (v)
 # (2) real_time_market_data (v)
