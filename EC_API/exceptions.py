@@ -317,3 +317,15 @@ class ControllerInputError(ControllerError):
 
 # --- OpStrategy
 class OpStrategyError(EC_APIError): ...
+
+
+# === Server Side Exception 
+class ServerError(EC_APIError): ...
+
+class OrderNotFoundError(ServerError):
+    def __init__(self, message: str):
+        super().__init__(message)
+
+class AccountNotFoundError(ServerError):
+    def __init__(self, message: str):
+        super().__init__(message)
