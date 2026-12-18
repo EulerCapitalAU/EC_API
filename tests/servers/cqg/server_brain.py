@@ -11,6 +11,7 @@ from EC_API.ext.WebAPI.market_data_2_pb2 import MarketDataSubscription as MktDSu
 from EC_API.ext.WebAPI.market_data_2_pb2 import MarketDataSubscriptionStatus as MktDSubStatus
 from EC_API.ext.WebAPI.market_data_2_pb2 import Quote
 from EC_API.ext.common.shared_1_pb2 import OrderStatus, TransactionStatus
+from EC_API.ext.WebAPI.trade_routing_2_pb2 import TradeSubscription as TradeSub
 from EC_API.ext.WebAPI.trade_routing_2_pb2 import TradeSubscriptionStatus as TradeSubSts
 from EC_API.ext.WebAPI.order_2_pb2 import OrderRequest, Order
 from EC_API.ext.WebAPI.order_2_pb2 import GoFlatStatus as GFltStatus
@@ -32,9 +33,11 @@ from EC_API.exceptions import (
     UnknownSubscriptionError, 
     SubscriptionQueueMismatchError,
     # --- Server side Error
+    ConnectionNotFoundError,
     OrderNotFoundError,
     AccountNotFoundError,
-    UnknownOrderParaError
+    UnknownOrderParaError,
+    FunctionUnsupportedError
     )
 from tests.unit.fixtures.server_msg_builders_CQG import (
     # --- Session + Metadatat
@@ -59,6 +62,7 @@ from tests.unit.fixtures.server_msg_builders_CQG import (
     )
 from tests.servers.brains import ServerBrain
 from tests.servers.tape import SourceTape, GBMTape
+
 # =============================================================================
 #   (6) session-related basic functions implementation.
 # =============================================================================
@@ -129,6 +133,20 @@ STANDARD_TRANSACTION_STATUS_CHAIN_ACTIVATE_FAIL = [
 def client_msg_type(client_msg: ClientMsg) -> list[str]:
     return [fd.name for fd, val in client_msg.ListFields()]
 
+def is_session_request(client_msg: ClientMsg) -> bool:
+    if client_msg.HasField("logon") or\
+       client_msg.HasField("restore_or_join_session") or\
+       client_msg.HasField("logoff") or\
+       client_msg.HasField("password_change") or\
+       client_msg.HasField("obtain_demo_credentials") or\
+       client_msg.HasField("user_session_state_request") or\
+       client_msg.HasField("ping") or\
+       client_msg.HasField("pong") or\
+       client_msg.HasField("logon_routine_client") or\
+       client_msg.HasField("password_change_routine_client") or\
+       client_msg.HasField("set_collapsing_level_request"): return True
+    return False
+
 def is_mkt_data_sub_sts_success(mkt_data_sub_sts: MktDSubStatus) -> bool:
     return mkt_data_sub_sts.status_code == MktDSubStatus.StatusCode.STATUS_CODE_SUCCESS
 
@@ -138,10 +156,8 @@ def is_mkt_data_sub_sts_trade_tick_msg(mkt_data_sub_sts: MktDSubStatus) -> bool:
 def is_mkt_data_sub_sts_unsub_msg(mkt_data_sub_sts: MktDSubStatus) -> bool:
     return mkt_data_sub_sts.level == MktDSub.Level.LEVEL_NONE
 
-
-def is_trade_sub_unsub_msg(trade_sub: TradeSubSts) -> bool:
+def is_trade_sub_unsub_msg(trade_sub: TradeSub) -> bool:
     return trade_sub.subscribe == False
-
 
 def is_trade_sub_sts_success(trade_sub_sts: TradeSubSts) -> bool:
     return trade_sub_sts.status_code == TradeSubSts.StatusCode.STATUS_CODE_SUCCESS
@@ -150,7 +166,7 @@ def is_trade_sub_sts_success(trade_sub_sts: TradeSubSts) -> bool:
 def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
     res = []
     for request in client_msg.order_requests:
-        if request().HasField("new_order"):
+        if request.HasField("new_order"):
             res.append({
                 "request_type": "new_order",
                 "request_id": request.request_id,
@@ -162,15 +178,15 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
                 "duration": request.new_order.order.duration,
                 "scaled_limit_price": request.new_order.order.scaled_limit_price\
                     if request.new_order.order.HasField("scaled_limit_price") else None,
-                "scaled_stop_price": request.new_order.order.HasField("scaled_stop_price")\
-                    if request.new_order.order.scaled_stop_price else None,
+                "scaled_stop_price": request.new_order.order.scaled_stop_price\
+                    if request.new_order.order.HasField("scaled_stop_price") else None,
                 "qty": int(significand_exponent_to_decimal(
                             request.new_order.order.qty.significand,
                             request.new_order.order.qty.exponent
                         ))
              })
             
-        if request().HasField("modify_order"):
+        if request.HasField("modify_order"):
             res.append({
                 "request_type": "modify_order",
                 "request_id": request.request_id,
@@ -190,7 +206,7 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
                 #"good_thru_date"
             })
                 
-        if request().HasField("cancel_order"):
+        if request.HasField("cancel_order"):
             res.append({
                 "request_type": "cancel_order",
                 "request_id": request.request_id,
@@ -200,8 +216,7 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
                 "cl_order_id": request.cancel_order.cl_order_id,
             })
             
-        if request().HasField("cancel_all_orders"):
-            
+        if request.HasField("cancel_all_orders"):  
             res.append({
                 "request_type": "cancel_all_orders",
                 "request_id": request.request_id,
@@ -210,7 +225,7 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
                     for account_order_filter in request.cancel_all_orders.account_order_filters]
             })
             
-        if request().HasField("liquidate_all"):
+        if request.HasField("liquidate_all"):
             res.append({
                 "request_type": "liquidate_all",
                 "request_id": request.request_id,
@@ -218,20 +233,20 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
                     for account_position_filter in request.liquidate_all.account_position_filters]
             })
             
-        if request().HasField("go_flat"):
+        if request.HasField("go_flat"):
             res.append({
                 "request_type": "go_flat",
                 "request_id": request.request_id,
                 "account_ids": request.go_flat.account_ids
             })
             
-        if request().HasField("suspend_order"):
+        if request.HasField("suspend_order"):
             res.append({
                 "request_type": "suspend_order",
                 "request_id": request.request_id,
             })
         
-        if request().HasField("activate_order"):
+        if request.HasField("activate_order"):
             res.append({
                 "request_type": "activate_order",
                 "request_id": request.request_id,
@@ -271,8 +286,9 @@ class FakeServerBrainCQG(ServerBrain):
         self.trade_stream_router: StreamRouter = StreamRouter(max_sub_size=1)
         self._trade_matchers_registry: dict[str, asyncio.Task] = defaultdict(asyncio.Task) # for trade matching
         
-        self._trade_conn_sub_scopes: dict[Hashable, set[int]] = defaultdict(set) # conn -> [1,2,4]
-        
+        self._trade_subscriptions: dict[Hashable, dict[int, dict[str: set]]] = dict() #conn-> {sub_id: {"scopes": set(...), "account_ids": set(...)}}
+        self._account_registry: set[str] = set()
+
         self._chain_order_registry: dict[str, list[str]] = defaultdict(list) # chain_order_id -> [order_id, ...]
         self._order_registry: dict[str, str, dict[str, Any]] = defaultdict(dict) # order_id -> order_record
         self._account_order_registry: dict[str, set[str]] = defaultdict(set) # accoount_id -> set(order_id)
@@ -282,6 +298,7 @@ class FakeServerBrainCQG(ServerBrain):
         
         self._latest_order_id_int: int = 0
         self._latest_trans_id_int: int = 0
+        
         # !!! New Data structure for queue processing: Two Heap implementation
         # Falls-bucket, max-heap by threshold
         # Rises-bucket, min-heap by threshold
@@ -350,7 +367,7 @@ class FakeServerBrainCQG(ServerBrain):
                     
                 
     # ---- The logic for server response ----
-    async def response_logic(self, msg: ClientMsg, **kwargs) -> ServerMsg | None:
+    async def data_response_logic(self, msg: ClientMsg, **kwargs) -> ServerMsg | None:
         msg_name = client_msg_type(msg)[0] 
         # we assume client dispatch message one at a time
         match msg_name:
@@ -368,6 +385,7 @@ class FakeServerBrainCQG(ServerBrain):
                         
             # ---- Metadata ----
             case "information_requests": 
+                # save the symbol resolution node
                 return await self._sym_res_response(msg, **kwargs)
                  
             # ---- Realtime Data ----
@@ -375,19 +393,27 @@ class FakeServerBrainCQG(ServerBrain):
                 # two branches, sub/unsubs
                 # also need to check if the symbol is resolved, if preexisting subscription is there
                 return 
-
-            # ---- Trade handling ----
-            case "trade_subscriptions":
-                
-                if not is_trade_sub_unsub_msg
-                # check if the symbol is resolved
-                # check if trade sub already exist
-                return 
                                 
             # ---- -------- ----
             case _:
                 return
                     
+    async def trade_response_logic(self, msg: ClientMsg) ->  ServerMsg | None:
+        msg_name = client_msg_type(msg)[0] 
+        # we assume client dispatch message one at a time
+        match msg_name:
+            # ---- Session ----
+            case "logon":
+                return await self._logon_response(msg)
+            case "logoff":
+                return await self._logoff_response(msg)
+            
+            case "restore_or_join_session":
+                return await self._restore_response(msg)
+            
+            case "ping":
+                return await self._pong_response(msg)
+        
     # ================ Exchange's Tasks ================
     def register_symbol_and_tape(
             self, symbol_name: str, 
@@ -529,8 +555,36 @@ class FakeServerBrainCQG(ServerBrain):
     
     # ==================================
     # ========= Trade Related ==========
-    async def trade_subscription_handle(self) ->
-    
+    def trade_subscription_handle(self, conn: Hashable, trade_sub: TradeSub) -> ServerMsg:
+        try:
+            for account_id in trade_sub.account_ids:
+                if account_id not in self._account_registry:
+                    raise AccountNotFoundError(f"Account ID: {account_id} not found.")
+
+            sub_id = trade_sub.id
+            if not is_trade_sub_unsub_msg(trade_sub): # Subscription path
+                entry = self._trade_subscriptions.setdefault(conn, {}).setdefault(
+                    sub_id, {"sub_scopes": set(), "account_ids": set()}
+                )
+                entry["sub_scopes"].update(trade_sub.subscription_scopes)
+                entry["account_ids"].update(trade_sub.account_ids)                                    
+            else:
+                self._trade_subscriptions.get(conn, {}).pop(sub_id, None)
+                    
+            return build_trade_subscription_statuses_server_msg(
+                    ServerMsg(),
+                    res = TradeSubSts.StatusCode.STATUS_CODE_SUCCESS,
+                    sub_id = trade_sub.id
+                )
+                
+        except (AccountNotFoundError, ConnectionNotFoundError) as e:
+             logger.warning(str(e))
+             return build_trade_subscription_statuses_server_msg(
+                    ServerMsg(),
+                    res = TradeSubSts.StatusCode.STATUS_CODE_INVALID_PUBLICATION_ID,
+                    sub_id = trade_sub.id
+                )
+         
     async def order_request_handle(
             self, conn: Hashable, order_record: dict[str, Any]
         ) -> None:
@@ -584,6 +638,13 @@ class FakeServerBrainCQG(ServerBrain):
         except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
             logger.warning(str(e))
             return None, None
+        
+    def _sub_ids_for_scope(
+            self, conn: Hashable, account_id: str, 
+            scope: TradeSub.SubscriptionScope
+        ) -> list[int]:
+        return [sid for sid, info in self._trade_subscriptions.get(conn, {}).items()
+                if scope in info["sub_scopes"] and account_id in info["account_ids"]]
 
     async def _trade_update_loop(
             self, symbol_name: str, 
@@ -609,7 +670,7 @@ class FakeServerBrainCQG(ServerBrain):
                     conn, symbol_name, order_record = order_queue.pop()
                     if order_record["tombstone"]:
                         # Delete tombstoned entries from the order pool
-                        cancel_result_msg = self._ack(
+                        cancel_result_msg = self._ack(conn,
                             order_record, TransactionStatus.ACK_CANCEL
                             )
                         await self.trade_stream_router.publish(
@@ -625,7 +686,9 @@ class FakeServerBrainCQG(ServerBrain):
                                 )
                             
                         else:
-                            trade_result_msg = await self._fill(order_record, cur_tick)
+                            trade_result_msg = await self._fill(
+                                conn, order_record, cur_tick
+                                )
                             await self.trade_stream_router.publish(conn, trade_result_msg)
 
                     else: # reinsert back into the waiting queue
@@ -665,7 +728,9 @@ class FakeServerBrainCQG(ServerBrain):
         return True
     
     def _ack(
-            self, order_record: dict[str, Any], event_type: TransactionStatus.Status
+            self, conn: Hashable, 
+            order_record: dict[str, Any], 
+            event_type: TransactionStatus.Status
         ) -> ServerMsg:
         # ---- ack or reject ----
         # Find orders in the registry
@@ -685,9 +750,12 @@ class FakeServerBrainCQG(ServerBrain):
             )
         self.next_trans_id_int()
 
+        order_sub_ids = self._sub_ids_for_scope(
+            conn, order_record["account_id"], TradeSub.SubscriptionScope.SUBSCRIPTION_SCOPE_ORDERS
+        )
         return build_order_statuses_flexible_server_msg(
             ServerMsg(),
-            sub_ids = [1],
+            sub_ids = order_sub_ids,
             order_id = order_record["order_id"],
             chain_order_id = chain_order_id,
             fill_cnt = 0,
@@ -704,7 +772,7 @@ class FakeServerBrainCQG(ServerBrain):
             ServerMsg(), request_id = request_id
             )
     
-    async def _fill(self, order_record: dict[str, Any], cur_tick: int) -> ServerMsg:
+    async def _fill(self, conn:Hashable, order_record: dict[str, Any], cur_tick: int) -> ServerMsg:
         # Used For Successful fill for: NEW_ORDER, GO_FLAT
         # Only called in the _matcher_loop
         # we assume there is only one fill_cnt as we omitted slippage
@@ -753,10 +821,14 @@ class FakeServerBrainCQG(ServerBrain):
                     account_id = order_record["account_id"]
                     )
             else:
+                order_sub_ids = self._sub_ids_for_scope(
+                    conn, order_record["account_id"], TradeSub.SubscriptionScope.SUBSCRIPTION_SCOPE_ORDERS
+                )
+
                 # Package and build the server Msg for Order Statuses
                 trade_result = build_order_statuses_flexible_server_msg(
                     ServerMsg(),
-                    sub_ids = [1],
+                    sub_ids = order_sub_ids,
                     order_id = order_record["order_id"],
                     chain_order_id = chain_order_id,
                     fill_cnt = 1,
@@ -794,7 +866,7 @@ class FakeServerBrainCQG(ServerBrain):
                 order_queue.appendleft(order_record)
                 return            
             
-        trade_result = await self._fill(order_record, cur_tick)
+        trade_result = await self._fill(conn, order_record, cur_tick)
         await self.trade_stream_router.publish(conn, trade_result)
         
     # -------- Order request handling --------
@@ -838,7 +910,7 @@ class FakeServerBrainCQG(ServerBrain):
             order_queue.append(bundle)
                 
             # send ack
-            ack_msg = self._ack(order_record, TransactionStatus.ACK_PLACE)
+            ack_msg = self._ack(conn, order_record, TransactionStatus.ACK_PLACE)
             await self.trade_stream_router.publish(conn, ack_msg)
             
         except:
@@ -878,7 +950,7 @@ class FakeServerBrainCQG(ServerBrain):
             
             self.next_order_id_int()
 
-            ack_msg = self._ack(ref_order, TransactionStatus.IN_MODIFY)
+            ack_msg = self._ack(conn, ref_order, TransactionStatus.IN_MODIFY)
             await self.trade_stream_router.publish(conn, ack_msg)
             
             ref_order["pending_modify_ack"]: bool = True
@@ -893,7 +965,7 @@ class FakeServerBrainCQG(ServerBrain):
         finally: 
             if is_modified:
                 if ref_order["pending_modify_ack"]:
-                    mod_result_msg = self._ack(
+                    mod_result_msg = self._ack(conn,
                         ref_order, TransactionStatus.ACK_MODIFY
                         )
                     await self.trade_stream_router.publish(conn, mod_result_msg)
@@ -908,7 +980,7 @@ class FakeServerBrainCQG(ServerBrain):
             if order_id not in self._order_registry.keys():
                 raise OrderNotFoundError(f"order_id: {order_id} is not in the order registry.")
             # send ack
-            ack_msg = self._ack(order_record, TransactionStatus.IN_CANCEL)
+            ack_msg = self._ack(conn, order_record, TransactionStatus.IN_CANCEL)
             await self.trade_stream_router.publish(conn, ack_msg)        
 
             # Lazy deletion forthe cleanup later in the matcher queue
@@ -991,7 +1063,29 @@ class FakeServerBrainCQG(ServerBrain):
     
     # ================ CQG Msg Handling ================
     # ---------------- Sessions ----------------
-    def session_request_handle(self):...
+    async def session_request_handle(self, client_msg: ClientMsg) -> ServerMsg:
+        session_request_names: list[str] = client_msg_type(client_msg)
+        
+        try: 
+            for request_name in session_request_names:
+                match request_name:
+                    case "logon":
+                        ...
+                    case "logoff":
+                        ...
+                    case "restore_or_join_session":
+                        ...
+                    case "ping":...
+                    case "pong":...
+                    
+                    case _:
+                        raise FunctionUnsupportedError(
+                            f"{request_name} request function is not yet implemented in this server."
+                            )
+        except FunctionUnsupportedError as e:
+            logger.warning(str(e))            
+                    
+    def logon(self, client_msg: ClientMsg) -> ServerMsg:...
     
     async def _logon_response(self, client_msg: ClientMsg) -> ServerMsg | None:
         if self.success_decisions.get("logon") is not None:
@@ -1110,7 +1204,4 @@ class FakeServerBrainCQG(ServerBrain):
             ...
         return
     
-    # ---------------- Trade  ----------------
-    async def _trade_subscription_response(self) -> ServerMsg:
-        return
     

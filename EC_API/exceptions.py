@@ -322,6 +322,10 @@ class OpStrategyError(EC_APIError): ...
 # === Server Side Exception 
 class ServerError(EC_APIError): ...
 
+class ConnectionNotFoundError(ServerError):
+    def __init__(self, message: str):
+        super().__init__(message)
+
 class OrderNotFoundError(ServerError):
     def __init__(self, message: str):
         super().__init__(message)
@@ -331,5 +335,9 @@ class UnknownOrderParaError(ServerError):
         super().__init__(message)
 
 class AccountNotFoundError(ServerError):
+    def __init__(self, message: str):
+        super().__init__(message)
+        
+class FunctionUnsupportedError(ServerError):
     def __init__(self, message: str):
         super().__init__(message)

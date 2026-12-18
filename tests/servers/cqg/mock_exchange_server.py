@@ -20,10 +20,12 @@ from tests.servers.brains import ServerBrain
 from tests.servers.cqg.server_brain import (
     FakeServerBrainCQG, 
     TAPE_MAP, 
+    is_session_request,
     is_mkt_data_sub_sts_success,
     is_mkt_data_sub_sts_trade_tick_msg,
     is_mkt_data_sub_sts_unsub_msg,
     is_trade_sub_sts_success,
+    is_trade_sub_unsub_msg,
     parse_client_order_request             
    )
 
@@ -153,8 +155,8 @@ class FakeExchangeServerCQG:
             del self._trade_connections[conn]
     
     # -------- Brain related functions --------
-    async def response_logic(self, msg: ClientMsg, **kwargs):
-        return await self.brain.response_logic(msg, **kwargs)
+    #async def response_logic(self, msg: ClientMsg, **kwargs):
+    #    return await self.brain.response_logic(msg, **kwargs)
        
     # -------- Server Transport --------
     async def _server_recv_loop(
@@ -200,7 +202,7 @@ class FakeExchangeServerCQG:
             try:
                client_msg = await in_queue.get() # prefer get()/put() because server is in charge of responding
                               
-               server_msg = await self.response_logic(client_msg)
+               server_msg = await self.brain.data_response_logic(client_msg)
                if server_msg is not None:
                    await out_queue.put(server_msg)
                    
@@ -247,28 +249,44 @@ class FakeExchangeServerCQG:
             try:
                 client_msg = await in_queue.get()
                 
-                if len(client_msg.trade_subscriptions)>0: # trade sub handling
-                    server_msg = await self.trade_subscription_handle(client_msg)
-                    # given some conditions
-                    self.brain.spawn.spawn_trade_update_loop(conn, out_queue)
-                
-                elif len(client_msg.order_requests)>0: # order request handling
+                if len(client_msg.trade_subscriptions)>0: # trade sub handling        
+                    for trade_sub in client_msg.trade_subscriptions:
+                        # I split the response to each trade_subscroptions into 
+                        # a separate server_msg
+                        server_msg = self.brain.trade_subscription_handle(conn, trade_sub)
+                        if server_msg is not None:
+                            await out_queue.put(server_msg)
+
+                        # Trade Subscription route
+                        if not is_trade_sub_unsub_msg(trade_sub) and\
+                            is_trade_sub_sts_success(server_msg.trade_subscription_statuses[0]):
+                            trade_update_queue, trade_update_task = self.brain.spawn_trade_update_loop(conn, out_queue)
+                        
+                            if trade_update_queue is not None and trade_update_task is not None:
+                                trade_update_registry[conn] = trade_update_task
+                                
+                        # trade unsub route
+                        elif is_trade_sub_unsub_msg(trade_sub) and\
+                            is_trade_sub_sts_success(server_msg.trade_subscription_statuses[0]):
+                                task = trade_update_registry.pop(conn, None)
+                                if task is not None:
+                                    task.cancel()
+                        
+                if len(client_msg.order_requests)>0: # order request handling
                     order_records: dict[str, Any] = parse_client_order_request(client_msg)
 
                     for order_record in order_records:
                         await self.brain.order_request_handle(conn, order_record)
-                                                                       
-                else: # session handling
-                    server_msg = await self.response_logic(client_msg)
+                                                                  
+                # information_requests
+                
+                # Session related response
+                if is_session_request(client_msg): # session handling
+                    server_msg = await self.brain.session_request_handle(client_msg)
                     
                     if server_msg is not None:
                         await out_queue.put(server_msg)
                         
-                        #if len(server_msg.trade_subscription_statuses) > 0:
-                        #    for trade_sub_sts in server_msg.trade_subscription_statuses:
-                        #        if is_trade_sub_sts_success(trade_sub_sts):
-                        #            ...
-
             except asyncio.QueueShutDown:
                 break
                     
