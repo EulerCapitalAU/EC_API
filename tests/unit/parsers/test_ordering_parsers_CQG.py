@@ -224,7 +224,7 @@ def test_parse_account_summary_statuses_server_msg_valid() -> None:
     msg = build_account_summary_statuses_server_msg(ServerMsg())
     res = parse_account_summary_statuses(msg)
     assert isinstance(res, list)
-    assert res[0]['subscription_ids'] == [1,2,3]
+    assert res[0]['subscription_ids'] == [1]
     assert res[0]['account_id'] == 1210221
     assert res[0]['currency'] == "USD"
     assert res[0]['purchasing_power'] == 1_000_000

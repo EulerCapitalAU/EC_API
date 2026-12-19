@@ -2,14 +2,11 @@ import asyncio
 import functools
 import logging
 from typing import Optional, Literal, AsyncIterator, Any
-from collections import defaultdict
 
 import websockets
 from websockets.asyncio.server import ServerConnection, OPEN
 
 from EC_API.ext.WebAPI.webapi_2_pb2 import ServerMsg, ClientMsg
-from EC_API.channel.base import Channel
-from EC_API.transport.routers import StreamRouter
 from EC_API.exceptions import (
     ConfigInputError, 
     ConfigFormatError
@@ -150,11 +147,7 @@ class FakeExchangeServerCQG:
             for task in _trade_update_registry.values():
                 task.cancel()
             del self._trade_connections[conn]
-    
-    # -------- Brain related functions --------
-    #async def response_logic(self, msg: ClientMsg, **kwargs):
-    #    return await self.brain.response_logic(msg, **kwargs)
-       
+           
     # -------- Server Transport --------
     async def _server_recv_loop(
         self, conn:ServerConnection, 
