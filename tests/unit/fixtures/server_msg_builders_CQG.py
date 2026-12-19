@@ -430,19 +430,19 @@ def build_position_statuses_server_msg(
 
 
 def build_account_summary_statuses_server_msg(
-        server_msg: ServerMsg, 
+        server_msg: ServerMsg,
+        subscription_ids: list[int] = [1],
         account_id: int = 1210221,
         purchasing_power: float = 1_000_000
         ) -> ServerMsg:
     account_summary_statuses = server_msg.account_summary_statuses.add()
-    account_summary_statuses.subscription_ids.append(1)
-    account_summary_statuses.subscription_ids.append(2)
-    account_summary_statuses.subscription_ids.append(3)
-    
+    for sub_id in subscription_ids:
+        account_summary_statuses.subscription_ids.append(sub_id)
+
     account_summary_statuses.account_id = account_id
     account_summary_statuses.currency = "USD"
     account_summary_statuses.purchasing_power = purchasing_power
-    
+
     return server_msg
 
 

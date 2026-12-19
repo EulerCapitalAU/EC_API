@@ -58,13 +58,16 @@ from tests.unit.fixtures.server_msg_builders_CQG import (
     build_order_request_rejects_server_msg,
     build_order_request_acks_server_msg,
     build_go_flat_statuses_server_msg,
-    build_order_statuses_flexible_server_msg
+    build_order_statuses_flexible_server_msg,
+    build_position_statuses_server_msg,
+    build_account_summary_statuses_server_msg
     )
 from tests.servers.brains import ServerBrain
 from tests.servers.tape import SourceTape, GBMTape
 
 # =============================================================================
 #   (6) session-related basic functions implementation.
+#   (7) mkt-sub handle
 # =============================================================================
 logger = logging.getLogger(__name__)
 
@@ -772,7 +775,9 @@ class FakeServerBrainCQG(ServerBrain):
             ServerMsg(), request_id = request_id
             )
     
-    async def _fill(self, conn:Hashable, order_record: dict[str, Any], cur_tick: int) -> ServerMsg:
+    async def _fill(
+            self, conn:Hashable, order_record: dict[str, Any], cur_tick: int
+        ) -> ServerMsg:
         # Used For Successful fill for: NEW_ORDER, GO_FLAT
         # Only called in the _matcher_loop
         # we assume there is only one fill_cnt as we omitted slippage
@@ -835,6 +840,29 @@ class FakeServerBrainCQG(ServerBrain):
                     scaled_avg_fill_price = price,
                     qty = abs(order_record['qty']),
                     transaction_params = transaction_params,
+                    )
+                
+                # -- Check for position Status subscope
+                pos_sub_ids = self._sub_ids_for_scope(
+                    conn, order_record["account_id"], TradeSub.SubscriptionScope.SUBSCRIPTION_SCOPE_POSITIONS
+                )
+                if pos_sub_ids:
+                    trade_result = build_position_statuses_server_msg(
+                        trade_result,
+                        subscription_ids=pos_sub_ids,
+                        contract_id=order_record["contract_id"],
+                        account_id=account_id,
+                        qty=self._account_position_registry[account_id][symbol_name],
+                    )
+                # --- Check for account summary, currently returning a dummy message.    
+                acct_sub_ids = self._sub_ids_for_scope(
+                    conn, order_record["account_id"], TradeSub.SubscriptionScope.SUBSCRIPTION_SCOPE_ACCOUNT_SUMMARY
+                )
+                if acct_sub_ids:
+                    trade_result = build_account_summary_statuses_server_msg(
+                        trade_result,
+                        account_id=account_id,
+                        purchasing_power=1_000_000,  # dummy, no real tracking yet
                     )
             return trade_result
         except UnknownOrderParaError as e:
@@ -1087,6 +1115,14 @@ class FakeServerBrainCQG(ServerBrain):
                     
     def logon(self, client_msg: ClientMsg) -> ServerMsg:...
     
+    def logoff(self) -> ServerMsg: ...
+        
+    def restore_conn(self) -> ServerMsg: ...
+    
+    def ping(self): ...
+    
+    def pong(self): ...
+    
     async def _logon_response(self, client_msg: ClientMsg) -> ServerMsg | None:
         if self.success_decisions.get("logon") is not None:
             if self.success_decisions['logon']:
@@ -1175,33 +1211,4 @@ class FakeServerBrainCQG(ServerBrain):
     
     # =================================================================
     # =================================================================
-    # =================================================================
-        
-    # ---------------- Realtime Market ----------------
-    async def _mkt_data_status_response(self, client_msg: ClientMsg) -> ServerMsg | None:
-        if self.success_decisions.get("market_data_subscriptions") is not None:
-            if self.success_decisions["market_data_subscriptions"]:
-                for mkt_sub in client_msg.market_data_subscriptions:
-                    mkt_status = build_market_data_subscription_statuses_server_msg(
-                        ServerMsg(),
-                        contract_id= mkt_sub.contract_id,
-                        level = mkt_sub.level
-                        )
-                    return mkt_status
-            elif not self.success_decisions["market_data_subscriptions"]:
-                for mkt_sub in client_msg.market_data_subscriptions:
 
-                    mkt_status = build_market_data_subscription_statuses_server_msg(
-                        ServerMsg(),
-                        contract_id= mkt_sub.contract_id,
-                        level = mkt_sub.level
-                        )
-                    return mkt_status
-        return
-    
-    async def _unsubscribe_mkt_data_response(self, client_msg: ClientMsg) -> ServerMsg | None:
-        if self.success_decisions.get("unsubscribe_mkt_data") is not None:
-            ...
-        return
-    
-    
