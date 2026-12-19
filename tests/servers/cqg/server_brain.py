@@ -401,21 +401,6 @@ class FakeServerBrainCQG(ServerBrain):
             case _:
                 return
                     
-    async def trade_response_logic(self, msg: ClientMsg) ->  ServerMsg | None:
-        msg_name = client_msg_type(msg)[0] 
-        # we assume client dispatch message one at a time
-        match msg_name:
-            # ---- Session ----
-            case "logon":
-                return await self._logon_response(msg)
-            case "logoff":
-                return await self._logoff_response(msg)
-            
-            case "restore_or_join_session":
-                return await self._restore_response(msg)
-            
-            case "ping":
-                return await self._pong_response(msg)
         
     # ================ Exchange's Tasks ================
     def register_symbol_and_tape(
@@ -456,6 +441,9 @@ class FakeServerBrainCQG(ServerBrain):
             
     # ==================================
     # ========== Data Related ==========
+    def market_data_subscription_handle(client_msg: ClientMsg):
+        ...
+    
     def spawn_mkt_data_stream(
             self, symbol_name:int,
             out_queue: asyncio.Queue
