@@ -16,6 +16,7 @@ from EC_API.exceptions import (
     MaxSymbolsExceededError,
     MaxSubscribersExceededError,
     InvalidDroppingPolicy,
+    SymbolNotInRegistryError
 )
 
 
@@ -109,6 +110,7 @@ class StreamRouter:
             )
         self.drop_policy = drop_policy
 
+    # ---- Description
     @property
     def sub_id_count(self) -> int:
         return len(self._subs)
@@ -118,7 +120,18 @@ class StreamRouter:
             msg = f"[{self.__class__.__name__}] Retrival of {sub_id} failed. Sub ID: {sub_id} is not in the router."
             raise UnknownSubscriptionError(msg)
         return len(self._subs[sub_id])
-
+    
+    def is_max_subscriber_reached(self, sub_id: int | str) -> bool:
+        if not self._subs.get(sub_id):
+            raise SymbolNotInRegistryError(
+                f"{sub_id} is not in used in the router."
+                )
+        return len(self._subs[sub_id]) >= self._max_subs_size
+    
+    def is_max_number_of_symbol_reached(self) -> bool:
+        return len(self._subs) >= self._max_num_sym
+    
+    # ---- Functions
     def subscribe(self, sub_id: int | str) -> asyncio.Queue[Any]:
         # Add a new Queue to the list in case there is a new subscriber who
         # calls subscribe
