@@ -956,7 +956,8 @@ class FakeServerBrainCQG(ServerBrain):
             for key, value in order_record.items():
                 if key == "request_type":
                     continue
-                ref_order[key] = value 
+                if value is not None:
+                    ref_order[key] = value 
                 
             new_order_id = "ord_id_"+str(self._latest_order_id_int)
             ref_order["order_id"] = new_order_id 
