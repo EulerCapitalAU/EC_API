@@ -153,6 +153,12 @@ def is_session_request(client_msg: ClientMsg) -> bool:
 def is_mkt_data_sub_sts_success(mkt_data_sub_sts: MktDSubStatus) -> bool:
     return mkt_data_sub_sts.status_code == MktDSubStatus.StatusCode.STATUS_CODE_SUCCESS
 
+def is_mkt_data_sub_trade_tick_msg(mkt_data_sub: MktDSub) -> bool:
+    return mkt_data_sub.level == MktDSub.Level.LEVEL_TRADES
+
+def is_mkt_data_sub_unsub_msg(mkt_data_sub: MktDSub) -> bool:
+    return mkt_data_sub.level == MktDSub.Level.LEVEL_NONE
+
 def is_mkt_data_sub_sts_trade_tick_msg(mkt_data_sub_sts: MktDSubStatus) -> bool:
     return mkt_data_sub_sts.level == MktDSub.Level.LEVEL_TRADES
 
@@ -201,7 +207,8 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
                     request.modify_order.qty.significand,
                     request.modify_order.qty.exponent
                     )),
-                "duration": request.modify_order.duration,
+                "duration": request.modify_order.duration\
+                    if request.modify_order.HasField("duration") else None,
                 "scaled_limit_price": request.modify_order.scaled_limit_price\
                     if request.modify_order.HasField("scaled_limit_price") else None,
                 "scaled_stop_price": request.modify_order.scaled_stop_price\
@@ -273,8 +280,8 @@ class FakeServerBrainCQG(ServerBrain):
         self.wait_interval: float = 0.5
         
         # symbol management
-        self.data_symbol_registry: SymbolRegistry = SymbolRegistry()
-        self.trade_symbol_registry: SymbolRegistry = SymbolRegistry()
+        self.symbol_registry: SymbolRegistry = SymbolRegistry()
+        #self.trade_symbol_registry: SymbolRegistry = SymbolRegistry()
         self._latest_contract_id: int = 0
         
         # ----- Data Server -----
@@ -411,8 +418,8 @@ class FakeServerBrainCQG(ServerBrain):
         # Init for symbol related tasks and setup
         try:
             # Setup bookkeeping
-            self.data_symbol_registry.add_symbol(symbol_name, self._latest_contract_id)
-            self.data_symbol_registry.add_metadata(symbol_name, dict()) # !!! fix metadata later
+            self.symbol_registry.add_symbol(symbol_name, self._latest_contract_id)
+            self.symbol_registry.add_metadata(symbol_name, dict()) # !!! fix metadata later
             
             self.tape_registry[self._latest_contract_id] = TAPE_MAP[tape_type](**tape_param)
             
@@ -441,8 +448,77 @@ class FakeServerBrainCQG(ServerBrain):
             
     # ==================================
     # ========== Data Related ==========
-    def market_data_subscription_handle(client_msg: ClientMsg):
-        ...
+    def market_data_subscription_handle(
+            self, mkt_data_sub: MktDSub, 
+            data_stream_registry: dict[str, asyncio.Task]
+            ) -> ServerMsg:
+        
+        try:
+            # unregistered contract_id
+            symbol_name = self.symbol_registry.get_symbol_name(
+                mkt_data_sub.contract_id
+                )
+            
+            # unsupported server level
+            if not (is_mkt_data_sub_trade_tick_msg(mkt_data_sub) or\
+                    is_mkt_data_sub_unsub_msg(mkt_data_sub)):
+                raise FunctionUnsupportedError(
+                    f"The subscription level: {mkt_data_sub.level} is not yet implemented in the server."
+                    )
+                
+            # Duplicate sub
+            if is_mkt_data_sub_trade_tick_msg(mkt_data_sub):
+                if symbol_name in data_stream_registry.keys():
+                    raise DuplicateSymbolError(
+                        f"{symbol_name} is already subscribed"
+                        )
+                    
+                # router reached max subscribers
+                if self.data_stream_router.is_max_subscriber_reached(symbol_name):
+                    raise MaxSubscribersExceededError(
+                        f"Maximum Subscribers for symbol: {symbol_name} is reached."
+                        )
+            
+            # invalid unsub for contract never subscribe to
+            if is_mkt_data_sub_unsub_msg(mkt_data_sub):
+                if symbol_name not in data_stream_registry.keys():
+                    raise SymbolNotInRegistryError(
+                        f"{symbol_name} is not subscribed."
+                        )                            
+            
+            return build_market_data_subscription_statuses_server_msg(
+                ServerMsg(),
+                contract_id = mkt_data_sub.contract_id,
+                level =  mkt_data_sub.level,
+                res = MktDSubStatus.StatusCode.STATUS_CODE_SUCCESS
+                )
+            
+        except (SymbolNotInRegistryError, DuplicateSymbolError) as e:
+            logger.warning(str(e))
+            return build_market_data_subscription_statuses_server_msg(
+                ServerMsg(),
+                contract_id = mkt_data_sub.contract_id,
+                level =  mkt_data_sub.level,
+                res = MktDSubStatus.StatusCode.STATUS_CODE_INVALID_PARAMS
+                )
+        
+        except FunctionUnsupportedError as e:
+            logger.warning(str(e))
+            return build_market_data_subscription_statuses_server_msg(
+                ServerMsg(),
+                contract_id = mkt_data_sub.contract_id,
+                level =  mkt_data_sub.level,
+                res = MktDSubStatus.StatusCode.STATUS_CODE_NOT_SUPPORTED
+                )
+        
+        except MaxSubscribersExceededError as e:
+            logger.warning(str(e))
+            return build_market_data_subscription_statuses_server_msg(
+                ServerMsg(),
+                contract_id = mkt_data_sub.contract_id,
+                level =  mkt_data_sub.level,
+                res = MktDSubStatus.StatusCode.STATUS_CODE_ACCESS_DENIED
+                )
     
     def spawn_mkt_data_stream(
             self, symbol_name:int,
@@ -472,7 +548,7 @@ class FakeServerBrainCQG(ServerBrain):
     async def _symbol_data_producer_loop(self, contract_id: int) -> None:
         # produce data, publish to the stream router
         try:
-            symbol_name = self.data_symbol_registry.get_symbol_name(contract_id)
+            symbol_name = self.symbol_registry.get_symbol_name(contract_id)
             for tick in self.tape_registry[contract_id].replay():            
                 await self.data_stream_router.publish(symbol_name, tick)    
                 await asyncio.sleep(self.wait_interval)
@@ -489,7 +565,7 @@ class FakeServerBrainCQG(ServerBrain):
         
         try:
             # the streaming data to a client, one loop per connection
-            contract_id = self.data_symbol_registry.get_contract_ids(symbol_name)
+            contract_id = self.symbol_registry.get_contract_ids(symbol_name)
             scale = self.tape_registry[contract_id].scale
 
             prev_price: int = 0
@@ -511,7 +587,16 @@ class FakeServerBrainCQG(ServerBrain):
         finally:
             try:
                 self.data_stream_router.unsubscribe(symbol_name, stream_queue)
+                
                 # !!! Send a market_subscription_status_update for unsub
+                exit_msg = build_market_data_subscription_statuses_server_msg(
+                    ServerMsg(),
+                    contract_id,
+                    level = MktDSub.Level.LEVEL_NONE,
+                    res = MktDSubStatus.StatusCode.STATUS_CODE_SUCCESS
+                    )
+                await out_queue.put(exit_msg)
+                
                 
             except (UnknownSubscriptionError, SubscriptionQueueMismatchError) as e:
                 logger.warning(str(e))
@@ -582,7 +667,7 @@ class FakeServerBrainCQG(ServerBrain):
         try: 
             match order_record['request_type']:
                 case "new_order": 
-                    symbol_name = self.trade_symbol_registry.get_symbol_name(order_record["contract_id"])
+                    symbol_name = self.symbol_registry.get_symbol_name(order_record["contract_id"])
                     await self.add_new_order(conn, symbol_name, order_record)
                     
                 case "modify_order":
@@ -629,7 +714,7 @@ class FakeServerBrainCQG(ServerBrain):
         except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
             logger.warning(str(e))
             return None, None
-        
+                
     def _sub_ids_for_scope(
             self, conn: Hashable, account_id: str, 
             scope: TradeSub.SubscriptionScope
@@ -638,13 +723,17 @@ class FakeServerBrainCQG(ServerBrain):
                 if scope in info["sub_scopes"] and account_id in info["account_ids"]]
 
     async def _trade_update_loop(
-            self, symbol_name: str, 
+            self, conn: Hashable, 
             trade_update_queue: asyncio.Queue, # assumed to be a unique queue from the stream router
             out_queue: asyncio.Queue
         ) -> None:
-        while True:
-            trade_update = await trade_update_queue.get()
-            await out_queue.put(trade_update)
+        try: 
+            while True:
+                trade_update = await trade_update_queue.get()
+                await out_queue.put(trade_update)
+        finally:
+            self.trade_stream_router.unsubscribe(conn, trade_update_queue) 
+
     
     async def _matcher_loop(self, symbol_name: str):
         try:
@@ -799,7 +888,7 @@ class FakeServerBrainCQG(ServerBrain):
                     
             # ---- bookkeeping. Position tracking ----
             account_id = order_record["account_id"]
-            symbol_name = self.trade_symbol_registry.get_symbol_name(order_record["contract_id"])
+            symbol_name = self.symbol_registry.get_symbol_name(order_record["contract_id"])
     
             delta = order_record['qty'] if order_record['side'] == Order.Side.SIDE_BUY else -order_record['qty']
             
@@ -950,7 +1039,7 @@ class FakeServerBrainCQG(ServerBrain):
             ref_order = self._order_registry[old_order_id][2]
 
             chain_order_id = ref_order["chain_order_id"]
-            symbol_name = self.trade_symbol_registry.get_symbol_name(ref_order["contract_id"])
+            symbol_name = self.symbol_registry.get_symbol_name(ref_order["contract_id"])
             
             # replace each items with the value in the modify_order
             for key, value in order_record.items():
@@ -1041,7 +1130,7 @@ class FakeServerBrainCQG(ServerBrain):
                     "account_id": account_id,
                     "order_id": "ord_id_"+ str(self._latest_order_id_int),
                     "chain_order_id": "ord_id_"+ str(self._latest_order_id_int),
-                    "contract_id": self.trade_symbol_registry.get_contract_ids(symbol_name),
+                    "contract_id": self.symbol_registry.get_contract_ids(symbol_name),
                     "cl_order_id": "cl_order_id", # place holder
                     "side": side,
                     "order_type": Order.OrderType.ORDER_TYPE_MKT,
