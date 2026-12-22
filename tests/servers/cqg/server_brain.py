@@ -53,6 +53,9 @@ from tests.unit.fixtures.server_msg_builders_CQG import (
     build_ping_server_msg,
     build_pong_generic_server_msg,
     build_symbol_resolution_report_server_msg,
+    # ---- meta data
+    build_symbol_resolution_report_flexible_server_msg,
+    validate_contract_metadata_params,
     # ---- market data
     build_market_data_subscription_statuses_server_msg,
     build_real_time_market_data_server_msg,
@@ -110,7 +113,7 @@ def is_session_request(client_msg: ClientMsg) -> bool:
     return False
 
 def is_info_request(client_msg: ClientMsg) -> bool:
-    return 
+    return len(client_msg.information_requests) > 0 
 
 def is_mkt_data_sub_sts_success(mkt_data_sub_sts: MktDSubStatus) -> bool:
     return mkt_data_sub_sts.status_code == MktDSubStatus.StatusCode.STATUS_CODE_SUCCESS
@@ -254,6 +257,10 @@ class FakeServerBrainCQG(ServerBrain):
         self.session_conn_lookup: dict[Hashable, str] = dict() # conn -> uuid
         
         self._restore_wait_time_min: int = 5 # minutes
+        
+        # ---- Metadata
+        self.contract_metadata: dict[str, dict[str, Any]] = dict()
+        
         # ----- Data Server -----
         self._vol_rng: random.Random = random.Random(1001)
 
@@ -317,7 +324,16 @@ class FakeServerBrainCQG(ServerBrain):
         with toml_loader_error_handler(ConfigInputError, ConfigFormatError):
             with open(path, mode="rb") as f:
                 para = tomllib.load(f)
+                # -----------Load metadata related configs --------------------
+                for contract_name in para["contract_metadata"]:
+                    try:
+                        validate_contract_metadata_params(para["contract_metadata"][contract_name])
+                    except (ValueError, TypeError) as e:
+                        raise ConfigFormatError(f"contract_metadata.{contract_name}: {e}") from e
+                
+                    self.contract_metadata[contract_name] = para["contract_metadata"][contract_name]
 
+                # ----------- Load Tape and Symbol related configs ------------
                 if para.get("allowed_symbols") is None :
                     raise ConfigInputError("The field 'allowed_sybols' is missing.")
                 
@@ -342,11 +358,10 @@ class FakeServerBrainCQG(ServerBrain):
                             
                         tape_param[field] = para["allowed_symbols"][symbol][field]
                         
-                    # !!! meta data method to be implemented later
-                    self.register_symbol_and_tape(symbol, tape_type, tape_param)
-        
-                
-                # Load account related configs
+                    contract_id = para["contract_metadata"][symbol]["contract_id"]
+                    self.register_symbol_and_tape(symbol, tape_type, tape_param, contract_id)
+                    
+                # ----------- Load account related configs --------------------
                 required_crendential_fields: list[tuple[str, Any]] = [
                     ("user_name", str), ("password", str), 
                     ("account_id", int), ("private_label",str)
@@ -392,19 +407,20 @@ class FakeServerBrainCQG(ServerBrain):
     def register_symbol_and_tape(
             self, symbol_name: str, 
             tape_type: str, 
-            tape_param: dict[str, Any]
+            tape_param: dict[str, Any],
+            contract_id: int
         ) -> None:
         # Init for symbol related tasks and setup
         try:
             # Setup bookkeeping
-            self.symbol_registry.add_symbol(symbol_name, self._latest_contract_id)
-            self.symbol_registry.add_metadata(symbol_name, dict()) # !!! fix metadata later
+            self.symbol_registry.add_symbol(symbol_name, contract_id)
+            self.symbol_registry.add_metadata(symbol_name, self.contract_metadata[symbol_name])
             
-            self.tape_registry[self._latest_contract_id] = TAPE_MAP[tape_type](**tape_param)
+            self.tape_registry[contract_id] = TAPE_MAP[tape_type](**tape_param)
             
             # Spawn data production loops
             self._data_producers_registry[symbol_name] = asyncio.create_task(
-                self._symbol_data_producer_loop(self._latest_contract_id)
+                self._symbol_data_producer_loop(contract_id)
                 )
             
             # Spawn data consumer loops for trade matcher tasks to listen to 
@@ -413,7 +429,7 @@ class FakeServerBrainCQG(ServerBrain):
                 self._matcher_loop(symbol_name) 
                 )
             
-            self._latest_contract_id +=1
+            #self._latest_contract_id +=1
             
         except DuplicateSymbolError as e:
             logger.warning(str(e))
@@ -1222,11 +1238,11 @@ class FakeServerBrainCQG(ServerBrain):
             logger.warning(str(e))          
             
     async def expire_token(self, token: str, inactivity_timeout: int) -> None:
-        if time.monotonic() - record["disconnected_at"] >= inactivity_timeout * 60:
-            return
-        await asyncio.sleep(inactivity_timeout*60) # inacativity is measured in minutes
+        await asyncio.sleep(inactivity_timeout * 60) #inactivity measured in minute
         record = self.session_token_registry.get(token)
-        if record is not None and record["conn"] is None:
+        if record is None or record["conn"] is not None:
+            return
+        if time.monotonic() - record["disconnected_at"] >= inactivity_timeout * 60:
             del self.session_token_registry[token]
 
     # --- Session function calls
@@ -1269,7 +1285,8 @@ class FakeServerBrainCQG(ServerBrain):
                 "conn": conn,
                 "user_name": client_msg.logon.user_name,
                 "base_time": datetime.now().isoformat(),
-                "inactivity_timeout": self._restore_wait_time_min # minutes
+                "inactivity_timeout": self._restore_wait_time_min, # minutes
+                "resolved_contracts": {},  # symbol -> contract_id
                 }
             self.session_conn_lookup[conn] = session_token
             
@@ -1373,46 +1390,50 @@ class FakeServerBrainCQG(ServerBrain):
         return build_ping_server_msg(ServerMsg(), token=self.mid())
 
     # ---------------- Metadata ----------------
-    def medtadata_request_handle(self, conn):
-        if self.account_session_state.get(conn) != SessionState.LOGGED_ON:
-            raise InvalidSessionStateOpError(
-                "This account is not logon yet to perform this operation"
-                )
-        ...
-
-    async def _sym_res_response(self, client_msg: ClientMsg, **kwargs) -> ServerMsg | None:
-        if self.success_decisions.get("information_requests") is not None:
-            sym = client_msg.information_requests[0].symbol_resolution_request.symbol
-
-            if self.success_decisions["information_requests"]:
-                
-                if client_msg.information_requests[0].subscribe is None:
-                    success_code = InfoRp.StatusCode.STATUS_CODE_SUCCESS
-                else:
-                    if client_msg.information_requests[0].subscribe:
-                        success_code = InfoRp.StatusCode.STATUS_CODE_SUBSCRIBED
-                    elif not client_msg.information_requests[0].subscribe:
-                        success_code = InfoRp.StatusCode.STATUS_CODE_DROPPED
-                    
-                sym_rp = build_symbol_resolution_report_server_msg(
-                    ServerMsg(), 
-                    report_id = client_msg.information_requests[0].id,
-                    cotract_id = kwargs['contract_id'] if 'contract_id' in kwargs else int(sym.split("_")[-1]),
-                    contract_symbol = sym,
-                    res = success_code
+    def medtadata_request_handle(self, client_msg: ClientMsg, conn: Hashable) -> ServerMsg | None:
+        try:
+            if self.account_session_state.get(conn) != SessionState.LOGGED_ON:
+                raise InvalidSessionStateOpError(
+                    "This account is not logon yet to perform this operation"
                     )
-                return sym_rp
-                
-            elif not self.success_decisions["information_requests"]:
-                sym_rp = build_symbol_resolution_report_server_msg(
-                    ServerMsg(), 
-                    report_id = client_msg.information_requests[0].id,
-                    cotract_id = kwargs['contract_id'] if 'contract_id' in kwargs else int(sym.split("_")[-1]),
-                    contract_symbol = sym,
-                    res = InfoRp.StatusCode.STATUS_CODE_FAILURE
+            session_token = self.session_conn_lookup.get(conn)
+            if session_token is None:
+                raise InvalidSessionStateOpError("No session token for this connection.")
+    
+            server_msg = ServerMsg()
+            for info_request in client_msg.information_requests:
+                if not info_request.HasField("symbol_resolution_request"):
+                    continue  # other request kinds not handled yet
+    
+                symbol = info_request.symbol_resolution_request.symbol
+                metadata = self.contract_metadata.get(symbol)
+    
+                if metadata is None:
+                    build_symbol_resolution_report_flexible_server_msg(
+                        server_msg, report_id=info_request.id,
+                        res=InfoRp.StatusCode.STATUS_CODE_FAILURE,
+                        )
+                    continue
+    
+                build_symbol_resolution_report_flexible_server_msg(
+                    server_msg, report_id=info_request.id,
+                    res=InfoRp.StatusCode.STATUS_CODE_SUCCESS,
+                    contract_metadata_params=metadata,
                     )
-                return sym_rp
-        return
+    
+                self.session_token_registry[session_token]["resolved_contracts"][symbol] = metadata["contract_id"]
+    
+            return server_msg
+    
+        except InvalidSessionStateOpError as e:
+            logger.warning(str(e))
+            server_msg = ServerMsg()
+            for info_request in client_msg.information_requests:
+                build_symbol_resolution_report_flexible_server_msg(
+                    server_msg, report_id=info_request.id,
+                    res=InfoRp.StatusCode.STATUS_CODE_FAILURE,
+                    )
+            return server_msg
     
     # =================================================================
     # =================================================================

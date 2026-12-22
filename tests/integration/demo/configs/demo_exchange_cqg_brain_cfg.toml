@@ -45,7 +45,7 @@ mu = 0.0
 sigma = 0.7
 
 [contract_metadata.CLE]
-cotract_id = 101
+contract_id = 101
 contract_symbol = "CLE"
 correct_price_scale = 0.01
 display_price_scale = 100
@@ -62,7 +62,7 @@ instrument_group_description = "Energy Futures"
 country_code = "US"
 
 [contract_metadata.HOE]
-cotract_id = 102
+contract_id = 102
 contract_symbol = "HOE"
 correct_price_scale = 0.0001
 display_price_scale = 10000
@@ -79,7 +79,7 @@ instrument_group_description = "Energy Futures"
 country_code = "US"
 
 [contract_metadata.RBE]
-cotract_id = 103
+contract_id = 103
 contract_symbol = "RBE"
 correct_price_scale = 0.0001
 display_price_scale = 10000
@@ -96,7 +96,7 @@ instrument_group_description = "Energy Futures"
 country_code = "US"
 
 [contract_metadata.QO]
-cotract_id = 104
+contract_id = 104
 contract_symbol = "QO"
 correct_price_scale = 0.01
 display_price_scale = 100
@@ -113,7 +113,7 @@ instrument_group_description = "Energy Futures"
 country_code = "US"
 
 [contract_metadata.QP]
-cotract_id = 105
+contract_id = 105
 contract_symbol = "QP"
 correct_price_scale = 0.01
 display_price_scale = 100

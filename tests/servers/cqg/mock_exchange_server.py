@@ -22,6 +22,7 @@ from tests.servers.cqg.server_brain import (
     is_mkt_data_sub_sts_unsub_msg,
     is_trade_sub_sts_success,
     is_trade_sub_unsub_msg,
+    is_info_request,
     parse_client_order_request             
    )
 
@@ -185,7 +186,6 @@ class FakeExchangeServerCQG:
                     self.brain.account_session_state.pop(conn, None)
                     self.brain.session_conn_lookup.pop(conn, None)
                     
-                    
                     inactivity_timeout = self.brain.session_token_registry[session_token]["inactivity_timeout"]
                     self._pending_expiry_tasks[session_token] = asyncio.create_task(
                         self.brain.expire_token(session_token, inactivity_timeout)
@@ -277,6 +277,12 @@ class FakeExchangeServerCQG:
                     
                    if server_msg is not None:
                        await out_queue.put(server_msg)
+                       
+               if is_info_request(client_msg):
+                   server_msg: ServerMsg = self.brain.medtadata_request_handle(client_msg, conn)
+                    
+                   if server_msg is not None:
+                      await out_queue.put(server_msg)
 
             except asyncio.QueueShutDown:
                 break
@@ -322,8 +328,6 @@ class FakeExchangeServerCQG:
                     for order_record in order_records:
                         await self.brain.order_request_handle(conn, order_record)
                                                                   
-                # information_requests
-                
                 # Session related response
                 if is_session_request(client_msg): # session handling
                     server_msg = self.brain.session_request_handle(client_msg, conn, "trade")
@@ -331,6 +335,12 @@ class FakeExchangeServerCQG:
                     if server_msg is not None:
                         await out_queue.put(server_msg)
                         
+                if is_info_request(client_msg):# information_requests
+                    server_msg: ServerMsg = self.brain.medtadata_request_handle(client_msg, conn)
+                     
+                    if server_msg is not None:
+                       await out_queue.put(server_msg)
+
             except asyncio.QueueShutDown:
                 break
             

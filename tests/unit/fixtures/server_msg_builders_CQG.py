@@ -145,7 +145,7 @@ def build_pong_generic_server_msg(
 # ---------
 
 _CONTRACT_METADATA_SPEC: dict[str, type | tuple[type, ...]] = {
-    "cotract_id": int,
+    "contract_id": int,
     "contract_symbol": str,
     "correct_price_scale": (int, float),
     "display_price_scale": int,
@@ -161,7 +161,7 @@ _CONTRACT_METADATA_SPEC: dict[str, type | tuple[type, ...]] = {
     "instrument_group_description": str,
     "country_code": str,
 }
-_UINT32_FIELDS = {"cotract_id", "display_price_scale"}
+_UINT32_FIELDS = {"contract_id", "display_price_scale"}
 _SINT32_FIELDS = {"session_info_id"}
 
 def validate_contract_metadata_params(params: dict[str, Any]) -> None:
