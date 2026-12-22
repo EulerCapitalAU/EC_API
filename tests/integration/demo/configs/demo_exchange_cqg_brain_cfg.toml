@@ -1,9 +1,3 @@
-[data_server_setup]
-host_name = "https://localhost:3342"
-
-[trade_server_setup]
-host_name = "https://localhost:3343"
-
 [allowed_symbols.CLE]
 tape_type = "GBM"
 seed = 1001 

@@ -230,17 +230,8 @@ def parse_client_order_request(client_msg: ClientMsg) -> list[dict[str, Any]]:
     return res
 
 class FakeServerBrainCQG(ServerBrain):
-    def __init__(
-            self, 
-            success_decisions: dict = dict(),
-            extra_instructions: dict = dict(),
-            cfg_file: str = "",
-            allowed_symbols_param: dict = dict()
-            ):
-        # --- Settings
-        self.success_decisions = success_decisions # Determine if a response return success or not
-        self.extra_instructions = extra_instructions
-        
+    def __init__(self):
+        # --- Settings        
         self.pong_delay: float = 2.0
         self.wait_interval: float = 0.5
         

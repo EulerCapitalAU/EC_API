@@ -42,10 +42,9 @@ class FakeExchangeServerCQG:
     """
     def __init__(
             self, 
-            data_host: int, data_port: int,
-            trade_host: int, trade_port: int,
-            brain: ServerBrain,
-            brain_cfg: str
+            data_host: str, data_port: int,
+            trade_host: str, trade_port: int,
+            brain: ServerBrain, brain_cfg: str
         ):
         
         # -------- Brain parameters --------
@@ -355,6 +354,8 @@ class FakeExchangeServerCQG:
             await self.ws_data_server.start()
             await self.ws_trade_server.start()
         except (ConfigInputError, ConfigFormatError) as e:
+            logger.warning(str(e))
+        except (ConfigFormatError, ConfigInputError) as e:
             logger.warning(str(e))
             
     async def stop(self):
