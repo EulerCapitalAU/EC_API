@@ -15,6 +15,7 @@ from EC_API.ext.WebAPI.user_session_2_pb2 import LogonResult as LgRes
 from EC_API.ext.WebAPI.user_session_2_pb2 import RestoreOrJoinSessionResult as RstJoinSessRes
 from EC_API.ext.WebAPI.user_session_2_pb2 import LoggedOff as LgOff
 from EC_API.ext.WebAPI.webapi_2_pb2 import InformationReport as InfoRp
+from EC_API.ext.WebAPI.metadata_2_pb2 import ContractMetadata
 from EC_API.ext.WebAPI.trade_routing_2_pb2 import TradeSubscription as TrsSub
 from EC_API.ext.WebAPI.trade_routing_2_pb2 import TradeSubscriptionStatus as TrdSubStatus
 from EC_API.ext.WebAPI.order_2_pb2 import OrderStatus as Ordsts
@@ -126,6 +127,7 @@ def build_pong_generic_server_msg(
     pong.ping_utc_time = ping_time
     pong.pong_utc_time = pong_time
     return server_msg
+
 ### ---- information_report ----
 # accounts_report
 # (1) symbol_resolution_report (v)
@@ -140,6 +142,84 @@ def build_pong_generic_server_msg(
 # symbol_report
 # account_risk_parameters_report
 # order_status_report
+# ---------
+
+_CONTRACT_METADATA_SPEC: dict[str, type | tuple[type, ...]] = {
+    "cotract_id": int,
+    "contract_symbol": str,
+    "correct_price_scale": (int, float),
+    "display_price_scale": int,
+    "description": str,
+    "title": str,
+    "tick_size": (int, float),
+    "currency": str,
+    "tick_value": (int, float),
+    "cfi_code": str,
+    "instrument_group_name": str,
+    "session_info_id": int,
+    "short_instrument_group_name": str,
+    "instrument_group_description": str,
+    "country_code": str,
+}
+_UINT32_FIELDS = {"cotract_id", "display_price_scale"}
+_SINT32_FIELDS = {"session_info_id"}
+
+def validate_contract_metadata_params(params: dict[str, Any]) -> None:
+    missing = [k for k in _CONTRACT_METADATA_SPEC if k not in params]
+    if missing:
+        raise ValueError(f"contract_metadata params missing required keys: {missing}")
+
+    for key, expected_type in _CONTRACT_METADATA_SPEC.items():
+        value = params[key]
+        if isinstance(value, bool) or not isinstance(value, expected_type):
+            raise TypeError(f"contract_metadata['{key}'] expected {expected_type}, got {type(value).__name__}")
+
+    for key in _UINT32_FIELDS:
+        if not (0 <= params[key] < 2**32):
+            raise ValueError(f"contract_metadata['{key}']={params[key]} out of uint32 range")
+
+    for key in _SINT32_FIELDS:
+        if not (-2**31 <= params[key] < 2**31):
+            raise ValueError(f"contract_metadata['{key}']={params[key]} out of sint32 range")
+            
+def make_contract_metadata(params: dict[str, Any]) -> ContractMetadata:
+    validate_contract_metadata_params(params)
+    
+    contract_metadata = ContractMetadata()
+
+    contract_metadata.contract_id = params['contract_id']
+    contract_metadata.contract_symbol = params['contract_symbol']
+    contract_metadata.correct_price_scale = params['correct_price_scale']
+    contract_metadata.display_price_scale = params['display_price_scale']
+    contract_metadata.description = params['description']
+    contract_metadata.title = params["title"]
+    contract_metadata.tick_size = params["tick_size"]
+    contract_metadata.currency = params["currency"]
+    contract_metadata.tick_value = params["tick_value"]
+    contract_metadata.cfi_code = params["cfi_code"]
+    contract_metadata.instrument_group_name = params["instrument_group_name"]
+    contract_metadata.session_info_id = params["session_info_id"]
+    contract_metadata.short_instrument_group_name = params["short_instrument_group_name"]
+    contract_metadata.instrument_group_description = params["instrument_group_description"]
+    contract_metadata.country_code = params["country_code"]
+    return contract_metadata
+
+def build_symbol_resolution_report_flexible_server_msg(
+        server_msg: ServerMsg,
+        report_id: int,
+        res: InfoRp.StatusCode = InfoRp.StatusCode.STATUS_CODE_SUCCESS,
+        contract_metadata_params: dict[str, Any] | None = None,
+    ) -> ServerMsg:
+    information_report = server_msg.information_reports.add()
+    information_report.id = report_id
+    information_report.status_code = res
+
+    if contract_metadata_params is not None:
+        information_report.symbol_resolution_report.contract_metadata.CopyFrom(
+            make_contract_metadata(contract_metadata_params)
+            )
+    return server_msg
+# ---------
 def build_symbol_resolution_report_server_msg(
         server_msg: ServerMsg,
         res: InfoRp.StatusCode = InfoRp.StatusCode.STATUS_CODE_SUCCESS,
