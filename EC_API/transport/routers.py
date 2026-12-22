@@ -122,10 +122,8 @@ class StreamRouter:
         return len(self._subs[sub_id])
     
     def is_max_subscriber_reached(self, sub_id: int | str) -> bool:
-        if not self._subs.get(sub_id):
-            raise SymbolNotInRegistryError(
-                f"{sub_id} is not in used in the router."
-                )
+        if not self._subs.get(sub_id): #0 subscriber
+            return False
         return len(self._subs[sub_id]) >= self._max_subs_size
     
     def is_max_number_of_symbol_reached(self) -> bool:

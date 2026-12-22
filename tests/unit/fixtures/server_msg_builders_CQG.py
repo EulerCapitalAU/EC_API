@@ -102,6 +102,17 @@ def build_pong_server_msg(
     pong.pong_utc_time = ping_time + delay
     return server_msg
 
+def build_pong_generic_server_msg(
+        server_msg: ServerMsg,
+        token: str,
+        ping_time: int = int(datetime.now().timestamp()*1000),
+        pong_time: int = int(datetime.now().timestamp()*1000)
+    ) -> ServerMsg:
+    pong = server_msg.pong
+    pong.token = token
+    pong.ping_utc_time = ping_time
+    pong.pong_utc_time = pong_time
+    return server_msg
 ### ---- information_report ----
 # accounts_report
 # (1) symbol_resolution_report (v)

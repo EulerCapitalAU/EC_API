@@ -174,7 +174,7 @@ class FakeExchangeServerCQG:
         ):
         while True:
             try:
-                server_msg = await out_queue.get()
+                server_msg: ServerMsg = await out_queue.get()
                 
                 await conn.send(server_msg.SerializeToString())   
                 
@@ -193,9 +193,9 @@ class FakeExchangeServerCQG:
             try:
                client_msg = await in_queue.get() # prefer get()/put() because server is in charge of responding
                               
-               if len(client_msg.market_data_subscriptions) >0:
+               if len(client_msg.market_data_subscriptions) > 0:
                    for mkt_data_sub in client_msg.market_data_subscriptions:
-                       server_msg = self.brain.market_data_subscription_handle(
+                       server_msg: ServerMsg = self.brain.market_data_subscription_handle(
                            mkt_data_sub, data_stream_registry
                            )
                        
@@ -205,36 +205,33 @@ class FakeExchangeServerCQG:
                        # Check for market_subscription               
                        if len(server_msg.market_data_subscription_statuses) > 0:    
                             for mkt_data_sub_sts in server_msg.market_data_subscription_statuses:                                
-                                symbol_name = self.brain.data_symbol_registry.get_symbol_name(
-                                        mkt_data_sub_sts.contract_id
-                                    )
-                                
                                 if is_mkt_data_sub_sts_success(mkt_data_sub_sts):
+                                    symbol_name = self.brain.symbol_registry.get_symbol_name(
+                                            mkt_data_sub_sts.contract_id
+                                        )
                                     # send out a snpashot first
                                     
                                    # Spawn mkt data stream task 
-                                   # Dispatch 1: TradeTick 
-                                   if is_mkt_data_sub_sts_trade_tick_msg(mkt_data_sub_sts):
-                                       
-                                       # !!! make metda_data (implement later) 
+                                   # case 1: TradeTick 
+                                    if is_mkt_data_sub_sts_trade_tick_msg(mkt_data_sub_sts):
                                        stream_queue, stream_task = self.brain.spawn_mkt_data_stream(
                                            symbol_name, out_queue
                                            )
                                        
                                        if stream_queue is not None and stream_task is not None:
-                                           data_stream_registry[symbol_name] = stream_task
-                                           stream_task.add_done_callback(
+                                            data_stream_registry[symbol_name] = stream_task
+                                            stream_task.add_done_callback(
                                                functools.partial(self.brain.on_stream_task_done, symbol_name)
                                                )
-                                           
-                                   elif is_mkt_data_sub_sts_unsub_msg(mkt_data_sub_sts):
+                                    # case 2: Unsub path 
+                                    elif is_mkt_data_sub_sts_unsub_msg(mkt_data_sub_sts):
                                         task = data_stream_registry.pop(symbol_name, None)
                                         if task is not None:
                                             task.cancel() # This also unsubscribe from stream router            
                                                                 
                # Session related response
                if is_session_request(client_msg): # session handling
-                   server_msg = await self.brain.session_request_handle(client_msg)
+                   server_msg: ServerMsg = self.brain.session_request_handle(client_msg)
                     
                    if server_msg is not None:
                        await out_queue.put(server_msg)
@@ -287,7 +284,7 @@ class FakeExchangeServerCQG:
                 
                 # Session related response
                 if is_session_request(client_msg): # session handling
-                    server_msg = await self.brain.session_request_handle(client_msg)
+                    server_msg = self.brain.session_request_handle(client_msg)
                     
                     if server_msg is not None:
                         await out_queue.put(server_msg)

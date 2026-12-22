@@ -45,7 +45,7 @@ from tests.unit.fixtures.server_msg_builders_CQG import (
     build_logged_off_server_msg,
     build_restore_or_join_session_result_server_msg,
     build_ping_server_msg,
-    build_pong_server_msg,
+    build_pong_generic_server_msg,
     build_symbol_resolution_report_server_msg,
     # ---- market data
     build_market_data_subscription_statuses_server_msg,
@@ -284,6 +284,8 @@ class FakeServerBrainCQG(ServerBrain):
         #self.trade_symbol_registry: SymbolRegistry = SymbolRegistry()
         self._latest_contract_id: int = 0
         
+        # ----- Session and Crendential management ----
+        
         # ----- Data Server -----
         self._vol_rng: random.Random = random.Random(1001)
 
@@ -374,39 +376,6 @@ class FakeServerBrainCQG(ServerBrain):
                         
                     # !!! meta data method to be implemented later
                     self.register_symbol_and_tape(symbol, tape_type, tape_param)
-                    
-                
-    # ---- The logic for server response ----
-    async def data_response_logic(self, msg: ClientMsg, **kwargs) -> ServerMsg | None:
-        msg_name = client_msg_type(msg)[0] 
-        # we assume client dispatch message one at a time
-        match msg_name:
-            # ---- Session ----
-            case "logon":
-                return await self._logon_response(msg)
-            case "logoff":
-                return await self._logoff_response(msg)
-            
-            case "restore_or_join_session":
-                return await self._restore_response(msg)
-            
-            case "ping":
-                return await self._pong_response(msg)
-                        
-            # ---- Metadata ----
-            case "information_requests": 
-                # save the symbol resolution node
-                return await self._sym_res_response(msg, **kwargs)
-                 
-            # ---- Realtime Data ----
-            case "market_data_subscriptions":
-                # two branches, sub/unsubs
-                # also need to check if the symbol is resolved, if preexisting subscription is there
-                return 
-                                
-            # ---- -------- ----
-            case _:
-                return
                     
         
     # ================ Exchange's Tasks ================
@@ -1169,10 +1138,11 @@ class FakeServerBrainCQG(ServerBrain):
     
     # ================ CQG Msg Handling ================
     # ---------------- Sessions ----------------
-    async def session_request_handle(self, client_msg: ClientMsg) -> ServerMsg:
+    def session_request_handle(self, client_msg: ClientMsg) -> ServerMsg:
         session_request_names: list[str] = client_msg_type(client_msg)
         
         try: 
+            server_msg = ServerMsg()
             for request_name in session_request_names:
                 match request_name:
                     case "logon":
@@ -1181,55 +1151,38 @@ class FakeServerBrainCQG(ServerBrain):
                         ...
                     case "restore_or_join_session":
                         ...
-                    case "ping":...
-                    case "pong":...
+                    case "ping":
+                       server_msg = self.ping_response(client_msg, server_msg)
+                    case "pong": pass
                     
                     case _:
                         raise FunctionUnsupportedError(
                             f"{request_name} request function is not yet implemented in this server."
                             )
+            return server_msg
+                
         except FunctionUnsupportedError as e:
             logger.warning(str(e))            
                     
-    def logon(self, client_msg: ClientMsg) -> ServerMsg:...
+    def logon(self, client_msg: ClientMsg) -> ServerMsg:
+        # check allowed 
+        
+        ...
     
     def logoff(self) -> ServerMsg: ...
         
     def restore_conn(self) -> ServerMsg: ...
     
-    def ping(self): ...
+    def ping_response(self, client_msg: ClientMsg, server_msg: ServerMsg) -> ServerMsg:
+        return build_pong_generic_server_msg(
+            server_msg, token = client_msg.ping.token, 
+            ping_time = client_msg.ping.ping_utc_time,
+            pong_time = int(datetime.now().timestamp()*1000)
+            )
     
-    def pong(self): ...
-    
-    async def _logon_response(self, client_msg: ClientMsg) -> ServerMsg | None:
-        if self.success_decisions.get("logon") is not None:
-            if self.success_decisions['logon']:
-                server_msg = build_logon_result_server_msg(
-                    ServerMsg(),
-                    res_code = LgRes.ResultCode.RESULT_CODE_SUCCESS
-                    )           
-                return server_msg
-            elif not self.success_decisions['logon']:
-                server_msg = build_logon_result_server_msg(
-                    ServerMsg(),
-                    res_code = LgRes.ResultCode.RESULT_CODE_FAILURE
-                    )
-                return server_msg
+    def ping(self) -> ServerMsg:
+        return build_ping_server_msg(ServerMsg(), token=self.mid())
 
-    async def _logoff_response(self, client_msg: ClientMsg) -> ServerMsg | None:
-        if self.success_decisions.get("logoff") is not None:
-            if self.success_decisions['logoff']:
-                server_msg = build_logged_off_server_msg(
-                    ServerMsg(),
-                    res = LOff.LogoffReason.LOGOFF_REASON_BY_REQUEST
-                    )
-                return server_msg
-            else:
-                server_msg = build_logged_off_server_msg(
-                    ServerMsg(),
-                    res = LOff.LogoffReason.LOGOFF_REASON_BY_REQUEST
-                    )
-                return server_msg
             
     async def _restore_response(self, client_msg: ClientMsg) -> ServerMsg | None:
         if self.success_decisions.get("restore") is not None:
@@ -1238,17 +1191,6 @@ class FakeServerBrainCQG(ServerBrain):
                     ServerMsg()                    
                     )
                 return server_msg
-        
-    async def _ping(self, client_msg: ClientMsg) -> ServerMsg | None:
-        return build_ping_server_msg(ClientMsg(), token= str(self.mid()))
-
-
-    async def _pong_response(self, client_msg: ClientMsg) -> ServerMsg | None:
-        return build_pong_server_msg(
-                ServerMsg(), token = client_msg.ping.token,
-                ping_time = client_msg.ping.ping_utc_time,
-                delay = self.pong_delay
-        )
     
     # ---------------- Metadata ----------------
     def medtadata_request_handle(self):...
