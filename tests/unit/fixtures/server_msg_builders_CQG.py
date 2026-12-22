@@ -39,7 +39,8 @@ from EC_API.utility.base import to_significand_sint64_exponent_sint32
 ###LgRes.ResultCode.RESULT_CODE_SUCCESS
 def build_logon_result_server_msg(
         server_msg: ServerMsg,
-        res_code: LgRes.ResultCode = LgRes.ResultCode.RESULT_CODE_SUCCESS
+        res_code: LgRes.ResultCode = LgRes.ResultCode.RESULT_CODE_SUCCESS,
+        session_token: str = ""
     ) -> ServerMsg:
 
     logon_result = server_msg.logon_result
@@ -49,6 +50,7 @@ def build_logon_result_server_msg(
     logon_result.protocol_version_minor = 101
     logon_result.protocol_version_major = 202
     logon_result.server_time = int(datetime.now().timestamp())
+    logon_result.session_token = session_token
     return server_msg
     
 def build_restore_or_join_session_result_server_msg(
@@ -74,10 +76,12 @@ def build_concurrent_connection_join_results_server_msg(
 
 def build_logged_off_server_msg(
         server_msg: ServerMsg,
-        res: LgOff.LogoffReason = LgOff.LogoffReason.LOGOFF_REASON_BY_REQUEST
+        res: LgOff.LogoffReason = LgOff.LogoffReason.LOGOFF_REASON_BY_REQUEST,
+        text_message: str = ""
     ) -> ServerMsg:
     logged_off = server_msg.logged_off
     logged_off.logoff_reason = res
+    logged_off.text_message = text_message
     return server_msg
 
 def build_ping_server_msg(

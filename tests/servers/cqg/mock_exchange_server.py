@@ -85,7 +85,6 @@ class FakeExchangeServerCQG:
     async def data_handler(self, conn: ServerConnection) -> None:
         in_queue, out_queue = asyncio.Queue(), asyncio.Queue()
         _data_stream_registry: dict[str, asyncio.Task] = dict()
-
         
         recv_task = asyncio.create_task(
             self._server_recv_loop(conn, in_queue)
@@ -94,7 +93,9 @@ class FakeExchangeServerCQG:
             self._server_send_loop(conn, out_queue)
             )
         brain_task = asyncio.create_task(
-            self._data_server_brain_loop(in_queue, out_queue, _data_stream_registry)
+            self._data_server_brain_loop(
+                in_queue, out_queue, _data_stream_registry, conn
+                )
             )
         core_tasks = {recv_task, send_task, brain_task}
         try:
@@ -114,6 +115,7 @@ class FakeExchangeServerCQG:
             for task in _data_stream_registry.values():
                 task.cancel()
             del self._data_connections[conn]
+            self.brain.account_session_state.pop(conn, None)
             
     async def trade_handler(self, conn:ServerConnection):        
         in_queue, out_queue = asyncio.Queue(), asyncio.Queue()
@@ -126,7 +128,9 @@ class FakeExchangeServerCQG:
             self._server_send_loop(conn, out_queue)
             )
         brain_task = asyncio.create_task(
-            self._trade_server_brain_loop(in_queue, out_queue, _trade_update_registry, conn)
+            self._trade_server_brain_loop(
+                in_queue, out_queue, _trade_update_registry, conn
+                )
             )
         core_tasks = {recv_task, send_task, brain_task}
 
@@ -147,7 +151,8 @@ class FakeExchangeServerCQG:
             for task in _trade_update_registry.values():
                 task.cancel()
             del self._trade_connections[conn]
-           
+            self.brain.account_session_state.pop(conn, None)
+            
     # -------- Server Transport --------
     async def _server_recv_loop(
         self, conn:ServerConnection, 
@@ -164,7 +169,9 @@ class FakeExchangeServerCQG:
                 msg.ParseFromString(raw)
                 
                 await in_queue.put(msg)
-                
+            except :
+                ...
+            
             except asyncio.QueueShutDown:
                 break
             
@@ -186,7 +193,8 @@ class FakeExchangeServerCQG:
             self, 
             in_queue: asyncio.Queue, 
             out_queue: asyncio.Queue, 
-            data_stream_registry: dict[str, asyncio.Task]
+            data_stream_registry: dict[str, asyncio.Task],
+            conn: ServerConnection
         ) -> None:
         
         while True:
@@ -196,7 +204,7 @@ class FakeExchangeServerCQG:
                if len(client_msg.market_data_subscriptions) > 0:
                    for mkt_data_sub in client_msg.market_data_subscriptions:
                        server_msg: ServerMsg = self.brain.market_data_subscription_handle(
-                           mkt_data_sub, data_stream_registry
+                           mkt_data_sub, data_stream_registry, conn
                            )
                        
                        if server_msg is not None:
@@ -231,7 +239,7 @@ class FakeExchangeServerCQG:
                                                                 
                # Session related response
                if is_session_request(client_msg): # session handling
-                   server_msg: ServerMsg = self.brain.session_request_handle(client_msg)
+                   server_msg: ServerMsg = self.brain.session_request_handle(client_msg, conn, "data")
                     
                    if server_msg is not None:
                        await out_queue.put(server_msg)
@@ -284,13 +292,14 @@ class FakeExchangeServerCQG:
                 
                 # Session related response
                 if is_session_request(client_msg): # session handling
-                    server_msg = self.brain.session_request_handle(client_msg)
+                    server_msg = self.brain.session_request_handle(client_msg, conn, "trade")
                     
                     if server_msg is not None:
                         await out_queue.put(server_msg)
                         
             except asyncio.QueueShutDown:
                 break
+            
                     
     # --------- Lifecycle ---------
     async def start(self):

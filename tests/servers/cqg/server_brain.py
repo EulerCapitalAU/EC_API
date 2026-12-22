@@ -1,10 +1,12 @@
 import asyncio
+from enum import Enum
 from collections import defaultdict, deque
 from datetime import datetime
 import tomllib
 import random
 from typing import Any, Optional, Hashable
 import logging
+import uuid
 
 from EC_API.ext.WebAPI.webapi_2_pb2 import ServerMsg, ClientMsg
 from EC_API.ext.WebAPI.market_data_2_pb2 import MarketDataSubscription as MktDSub
@@ -17,7 +19,7 @@ from EC_API.ext.WebAPI.order_2_pb2 import OrderRequest, Order
 from EC_API.ext.WebAPI.order_2_pb2 import GoFlatStatus as GFltStatus
 from EC_API.ext.WebAPI.user_session_2_pb2 import LogonResult as LgRes
 from EC_API.ext.WebAPI.user_session_2_pb2 import RestoreOrJoinSessionResult as RstJoinSessRes
-from EC_API.ext.WebAPI.user_session_2_pb2 import LoggedOff as LOff
+from EC_API.ext.WebAPI.user_session_2_pb2 import LoggedOff as LgOff
 from EC_API.ext.WebAPI.webapi_2_pb2 import InformationReport as InfoRp
 from EC_API.transport.routers import StreamRouter
 from EC_API.utility.base import significand_exponent_to_decimal
@@ -37,7 +39,10 @@ from EC_API.exceptions import (
     OrderNotFoundError,
     AccountNotFoundError,
     UnknownOrderParaError,
-    FunctionUnsupportedError
+    FunctionUnsupportedError,
+    InvalidUserCredentialError,
+    InvalidSessionParaError,
+    InvalidSessionStateOpError
     )
 from tests.unit.fixtures.server_msg_builders_CQG import (
     # --- Session + Metadatat
@@ -67,7 +72,6 @@ from tests.servers.tape import SourceTape, GBMTape
 
 # =============================================================================
 #   (6) session-related basic functions implementation.
-#   (7) mkt-sub handle
 # =============================================================================
 logger = logging.getLogger(__name__)
 
@@ -85,53 +89,10 @@ TAPE_FORMAT = {
         }
     }
 
-STANDARD_TRANSACTION_STATUS_CHAIN_SUCCESS = [
-    TransactionStatus.IN_TRANSIT, 
-    TransactionStatus.ACK_PLACE,
-    TransactionStatus.FILL
-    ]
-STANDARD_TRANSACTION_STATUS_CHAIN_MODIFY_SUCCESS = [
-    TransactionStatus.IN_TRANSIT, 
-    TransactionStatus.IN_MODIFY,
-    TransactionStatus.ACK_MODIFY
-    ]
-STANDARD_TRANSACTION_STATUS_CHAIN_CANCEL_SUCCESS = [
-    TransactionStatus.IN_TRANSIT, 
-    TransactionStatus.IN_CANCEL,
-    TransactionStatus.ACK_CANCEL
-    ]
-STANDARD_TRANSACTION_STATUS_CHAIN_SUSPEND_SUCCESS = [
-    TransactionStatus.IN_TRANSIT, 
-    TransactionStatus.SUSPEND,
-    ]
-STANDARD_TRANSACTION_STATUS_CHAIN_ACTIVATE_SUCCESS = [
-    TransactionStatus.IN_TRANSIT, 
-    TransactionStatus.ACTIVEAT,
-    ]
-
-STANDARD_TRANSACTION_STATUS_CHAIN_FAIL = [
-    TransactionStatus.IN_TRANSIT, 
-    TransactionStatus.ACK_PLACE,
-    TransactionStatus.REJECTED
-    ]
-STANDARD_TRANSACTION_STATUS_CHAIN_MODIFY_FAIl = [
-    TransactionStatus.IN_TRANSIT, 
-    TransactionStatus.IN_MODIFY,
-    TransactionStatus.REJECT_MODIFY
-    ]
-STANDARD_TRANSACTION_STATUS_CHAIN_CANCEL_FAIL = [
-    TransactionStatus.IN_TRANSIT, 
-    TransactionStatus.IN_CANCEL,
-    TransactionStatus.REJECT_CANCEL
-    ]
-STANDARD_TRANSACTION_STATUS_CHAIN_SUSPEND_FAIL = [
-    TransactionStatus.IN_TRANSIT, 
-    TransactionStatus.REJECTED,
-    ]
-STANDARD_TRANSACTION_STATUS_CHAIN_ACTIVATE_FAIL = [
-    TransactionStatus.IN_TRANSIT, 
-    TransactionStatus.REJECTED,
-    ]
+class SessionState(Enum):
+    NOT_LOGGED_ON = "not_logged_on"
+    LOGGED_ON = "logged_on"
+    LOGGED_OFF = "logged_off"
 
 def client_msg_type(client_msg: ClientMsg) -> list[str]:
     return [fd.name for fd, val in client_msg.ListFields()]
@@ -285,6 +246,13 @@ class FakeServerBrainCQG(ServerBrain):
         self._latest_contract_id: int = 0
         
         # ----- Session and Crendential management ----
+        self._allowed_account_credentials: dict[str, dict[str, dict[str, Any]]] = {"data": dict(), "trade": dict()} # {"data": {"user_a": {}}, "trade": {...}}
+        self._user_name_to_conn: dict[str, Hashable] = dict() # user_a -> conn
+        self._conn_to_user_name: dict[Hashable, str] = dict() # conn -> user_a
+        self.account_session_state: dict[Hashable, SessionState] = dict() # conn -> State
+        
+        self._session_token_registry: dict[str, dict[str, Any]] = dict()
+        self._session_conn_lookup: dict[str, Hashable] = dict()
         
         # ----- Data Server -----
         self._vol_rng: random.Random = random.Random(1001)
@@ -361,7 +329,7 @@ class FakeServerBrainCQG(ServerBrain):
                     if (tape_type not in TAPE_MAP.keys() or 
                         tape_type not in TAPE_FORMAT.keys()):
                         raise ConfigFormatError(
-                            f"'{para["allowed_symbols"][symbol]["tape_type"]}' is not an allowed type of tape."
+                            f"'{para['allowed_symbols'][symbol]['tape_type']}' is not an allowed type of tape."
                             )
                         
                     tape_param = dict()
@@ -376,8 +344,50 @@ class FakeServerBrainCQG(ServerBrain):
                         
                     # !!! meta data method to be implemented later
                     self.register_symbol_and_tape(symbol, tape_type, tape_param)
-                    
         
+                
+                # Load account related configs
+                required_crendential_fields: list[tuple[str, Any]] = [
+                    ("user_name", str), ("password", str), 
+                    ("account_id", int), ("private_label",str)
+                    ]
+                if para.get("allowed_trade_crendential"):
+                    for user_name in para["allowed_trade_crendential"]:
+                        for field_name, field_type in required_crendential_fields:
+                            if field_name not in para["allowed_trade_crendential"][user_name].keys():
+                                raise ConfigFormatError(
+                                    f"Field: {field_name} is missing in crendential setting"
+                                    )
+                                
+                            if not isinstance(para["allowed_trade_crendential"][user_name][field_name], field_type):
+                                raise TypeError(
+                                    f"{field_name}'s type need to be {str(field_type)}."
+                                    )
+                                
+                        self._allowed_account_credentials["trade"][user_name] = para["allowed_trade_crendential"][user_name]
+                        
+                        account_id = self._allowed_account_credentials["trade"][user_name]["account_id"]
+                        self._account_registry.add(account_id)
+                else:
+                    logger.info("No trade crendential is loaded.")
+                    
+                if para.get("allowed_data_crendential"):
+                    for user_name in para["allowed_data_crendential"]:
+                        for field_name, field_type in required_crendential_fields:
+                            if field_name not in para["allowed_data_crendential"][user_name].keys():
+                                raise ConfigFormatError(
+                                    f"Field: {field_name} is missing in crendential setting"
+                                    )
+                                
+                            if not isinstance(para["allowed_data_crendential"][user_name][field_name], field_type):
+                                raise TypeError(
+                                    f"{field_name}'s type need to be {str(field_type)}."
+                                    )
+                        self._allowed_account_credentials["data"][user_name] = para["allowed_data_crendential"][user_name]
+                else:
+                    logger.info("No data crendential is loaded.")
+
+                    
     # ================ Exchange's Tasks ================
     def register_symbol_and_tape(
             self, symbol_name: str, 
@@ -419,10 +429,15 @@ class FakeServerBrainCQG(ServerBrain):
     # ========== Data Related ==========
     def market_data_subscription_handle(
             self, mkt_data_sub: MktDSub, 
-            data_stream_registry: dict[str, asyncio.Task]
+            data_stream_registry: dict[str, asyncio.Task],
+            conn: Hashable
             ) -> ServerMsg:
         
         try:
+            if self.account_session_state.get(conn) != SessionState.LOGGED_ON:
+                raise InvalidSessionStateOpError(
+                    "This account is not logon yet to perform this operation"
+                    )
             # unregistered contract_id
             symbol_name = self.symbol_registry.get_symbol_name(
                 mkt_data_sub.contract_id
@@ -487,6 +502,15 @@ class FakeServerBrainCQG(ServerBrain):
                 contract_id = mkt_data_sub.contract_id,
                 level =  mkt_data_sub.level,
                 res = MktDSubStatus.StatusCode.STATUS_CODE_ACCESS_DENIED
+                )
+        
+        except InvalidSessionStateOpError as e:
+            logger.warning(str(e))
+            return  build_market_data_subscription_statuses_server_msg(
+                ServerMsg(),
+                contract_id = mkt_data_sub.contract_id,
+                level =  mkt_data_sub.level,
+                res = MktDSubStatus.StatusCode.STATUS_CODE_FAILURE
                 )
     
     def spawn_mkt_data_stream(
@@ -557,7 +581,6 @@ class FakeServerBrainCQG(ServerBrain):
             try:
                 self.data_stream_router.unsubscribe(symbol_name, stream_queue)
                 
-                # !!! Send a market_subscription_status_update for unsub
                 exit_msg = build_market_data_subscription_statuses_server_msg(
                     ServerMsg(),
                     contract_id,
@@ -602,6 +625,11 @@ class FakeServerBrainCQG(ServerBrain):
     # ========= Trade Related ==========
     def trade_subscription_handle(self, conn: Hashable, trade_sub: TradeSub) -> ServerMsg:
         try:
+            if self.account_session_state.get(conn) != SessionState.LOGGED_ON:
+                raise InvalidSessionStateOpError(
+                    "This account is not logon yet to perform this operation"
+                    )
+
             for account_id in trade_sub.account_ids:
                 if account_id not in self._account_registry:
                     raise AccountNotFoundError(f"Account ID: {account_id} not found.")
@@ -622,7 +650,7 @@ class FakeServerBrainCQG(ServerBrain):
                     sub_id = trade_sub.id
                 )
                 
-        except (AccountNotFoundError, ConnectionNotFoundError) as e:
+        except (AccountNotFoundError, ConnectionNotFoundError, InvalidSessionStateOpError) as e:
              logger.warning(str(e))
              return build_trade_subscription_statuses_server_msg(
                     ServerMsg(),
@@ -633,7 +661,7 @@ class FakeServerBrainCQG(ServerBrain):
     async def order_request_handle(
             self, conn: Hashable, order_record: dict[str, Any]
         ) -> None:
-        try: 
+        try:                 
             match order_record['request_type']:
                 case "new_order": 
                     symbol_name = self.symbol_registry.get_symbol_name(order_record["contract_id"])
@@ -948,6 +976,11 @@ class FakeServerBrainCQG(ServerBrain):
             self, conn: Hashable, symbol_name: str, order_record: dict[str, Any]
         ) -> None:        
         try:
+            if self.account_session_state.get(conn) != SessionState.LOGGED_ON:
+                raise InvalidSessionStateOpError(
+                    "This account is not logon yet to perform this operation"
+                    )
+
             # make a unique order_id
             order_id = "ord_id_"+ str(self._latest_order_id_int)
             self.next_order_id_int()
@@ -987,7 +1020,7 @@ class FakeServerBrainCQG(ServerBrain):
             ack_msg = self._ack(conn, order_record, TransactionStatus.ACK_PLACE)
             await self.trade_stream_router.publish(conn, ack_msg)
             
-        except:
+        except InvalidSessionStateOpError:
             reject_msg = self._reject(
                 order_record["request_id"], TransactionStatus.REJECTED
                 )
@@ -1002,6 +1035,11 @@ class FakeServerBrainCQG(ServerBrain):
         old_order_id = order_record["order_id"]
 
         try:
+            if self.account_session_state.get(conn) != SessionState.LOGGED_ON:
+                raise InvalidSessionStateOpError(
+                    "This account is not logon yet to perform this operation"
+                    )
+
             if old_order_id not in self._order_registry.keys():
                 raise OrderNotFoundError(f"order_id: {old_order_id} is not in the order registry.")
             
@@ -1031,7 +1069,7 @@ class FakeServerBrainCQG(ServerBrain):
             ref_order["pending_modify_ack"]: bool = True
             is_modified = True
             
-        except OrderNotFoundError:
+        except (OrderNotFoundError, InvalidSessionStateOpError):
             reject_msg = self._reject(
                 order_record["request_id"], TransactionStatus.REJECT_MODIFY
                 )
@@ -1050,6 +1088,10 @@ class FakeServerBrainCQG(ServerBrain):
 
     async def cancel_order(self, conn: Hashable, order_record: dict[str, Any]) -> None:
         try:
+            if self.account_session_state.get(conn) != SessionState.LOGGED_ON:
+                raise InvalidSessionStateOpError(
+                    "This account is not logon yet to perform this operation"
+                    )
             order_id, account_id = order_record["order_id"], order_record['account_id']
             
             if order_id not in self._order_registry.keys():
@@ -1062,7 +1104,7 @@ class FakeServerBrainCQG(ServerBrain):
             self._order_registry[order_id][2]["tombstone"] = True            
             self._account_order_registry[account_id].discard(order_id)
 
-        except OrderNotFoundError:
+        except (OrderNotFoundError, InvalidSessionStateOpError):
             reject_msg = self._reject(
                 order_record["request_id"], TransactionStatus.REJECT_CANCEL
                 )
@@ -1081,6 +1123,10 @@ class FakeServerBrainCQG(ServerBrain):
             self, conn: Hashable, account_id: str, order_record: dict[str, Any]
         ) -> None:
         try:
+            if self.account_session_state.get(conn) != SessionState.LOGGED_ON:
+                raise InvalidSessionStateOpError(
+                    "This account is not logon yet to perform this operation"
+                    )
             if account_id not in self._account_position_registry.keys():
                 raise AccountNotFoundError(
                     f"Account ID: {account_id} is not in the account position registry."
@@ -1126,7 +1172,7 @@ class FakeServerBrainCQG(ServerBrain):
                 self._order_pool_registry[symbol_name].append(
                     (conn, symbol_name, order_record)
                     )  
-        except AccountNotFoundError as e:
+        except (AccountNotFoundError, InvalidSessionStateOpError) as e:
             logger.warning(str(e))
         
     async def go_flat(self, conn: Hashable, account_id: str,  order_record: dict[str,Any]):
@@ -1138,7 +1184,10 @@ class FakeServerBrainCQG(ServerBrain):
     
     # ================ CQG Msg Handling ================
     # ---------------- Sessions ----------------
-    def session_request_handle(self, client_msg: ClientMsg) -> ServerMsg:
+    def session_request_handle(
+            self, client_msg: ClientMsg, 
+            conn: Hashable, server_type: str = "data"
+        ) -> ServerMsg:
         session_request_names: list[str] = client_msg_type(client_msg)
         
         try: 
@@ -1146,9 +1195,9 @@ class FakeServerBrainCQG(ServerBrain):
             for request_name in session_request_names:
                 match request_name:
                     case "logon":
-                        ...
+                        server_msg: ServerMsg = self.logon(client_msg, server_msg, conn, server_type = server_type)
                     case "logoff":
-                        ...
+                        server_msg: ServerMsg | None = self.logoff(client_msg, server_msg, conn)
                     case "restore_or_join_session":
                         ...
                     case "ping":
@@ -1164,12 +1213,85 @@ class FakeServerBrainCQG(ServerBrain):
         except FunctionUnsupportedError as e:
             logger.warning(str(e))            
                     
-    def logon(self, client_msg: ClientMsg) -> ServerMsg:
-        # check allowed 
-        
-        ...
+    def logon(
+            self, client_msg: ClientMsg, 
+            server_msg: ServerMsg, conn: Hashable, 
+            server_type: str = "data"
+        ) -> ServerMsg:
+        try:
+            if server_type == "data":
+                crendential = self._allowed_account_credentials["data"][client_msg.logon.user_name]
+            elif server_type == "trade":
+                crendential = self._allowed_account_credentials["trade"][client_msg.logon.user_name]
+            else: raise InvalidSessionParaError(
+                "Server Type must be either 'data' or 'trade'."
+                )
+            
+            self.account_session_state[conn] = SessionState.NOT_LOGGED_ON
+
+            # check allowed account
+            matched_user_name = (client_msg.logon.user_name == crendential["user_name"])
+            matched_password = (client_msg.logon.password == crendential["password"])
+                
+            #matched_account_id = (client_msg.logon.account_id == crendential["account_id"])
+            matched_private_label = (client_msg.logon.private_label == crendential["private_label"])
+                                
+            if not (matched_user_name and matched_password and matched_private_label):
+                raise InvalidUserCredentialError(
+                    f"""Mismatch Credential:\
+                      user_name matched: {matched_user_name},\
+                      password_matched: {matched_password},\
+                      private_label: {matched_private_label}
+                    """
+                    )
+                    
+            # Session token minting
+            session_token = uuid.uuid4().hex
+            
+            # Connection management
+            self._conn_to_user_name[conn] = client_msg.logon.user_name
+            self._user_name_to_conn[client_msg.logon.user_name] = conn
+            
+            self.account_session_state[conn] = SessionState.LOGGED_ON
+            
+            return build_logon_result_server_msg(
+                server_msg, res_code= LgRes.ResultCode.RESULT_CODE_SUCCESS,
+                session_token = session_token
+                )
+        except (InvalidUserCredentialError, KeyError) as e: 
+            logger.warning(str(e))
+            return  build_logon_result_server_msg(
+                server_msg, res_code= LgRes.ResultCode.RESULT_CODE_FAILURE
+                )
     
-    def logoff(self) -> ServerMsg: ...
+    def logoff(
+            self, client_msg: ClientMsg, 
+            server_msg: ServerMsg, conn: Hashable,
+        ) -> Optional[ServerMsg]: 
+        try:
+            if not self.account_session_state.get(conn):
+                raise InvalidSessionStateOpError(
+                    "Connection not found."
+                    )
+                
+            if not self.account_session_state.get(conn) is SessionState.LOGGED_ON:
+                raise InvalidSessionStateOpError(
+                    "Session State for this connection is not in LOGGED_ON"
+                    )
+                        
+            user_name = self._conn_to_user_name[conn]
+            del self._user_name_to_conn[user_name]
+            del self._conn_to_user_name[conn]
+            
+            self.account_session_state[conn] = SessionState.LOGGED_OFF
+
+            return build_logged_off_server_msg(
+                server_msg, 
+                res=  LgOff.LogoffReason.LOGOFF_REASON_BY_REQUEST,
+                )
+        except InvalidSessionStateOpError as e :
+            logger.warning(str(e))
+            return None
         
     def restore_conn(self) -> ServerMsg: ...
     
@@ -1193,7 +1315,12 @@ class FakeServerBrainCQG(ServerBrain):
                 return server_msg
     
     # ---------------- Metadata ----------------
-    def medtadata_request_handle(self):...
+    def medtadata_request_handle(self, conn):
+        if self.account_session_state.get(conn) != SessionState.LOGGED_ON:
+            raise InvalidSessionStateOpError(
+                "This account is not logon yet to perform this operation"
+                )
+        ...
 
     async def _sym_res_response(self, client_msg: ClientMsg, **kwargs) -> ServerMsg | None:
         if self.success_decisions.get("information_requests") is not None:
