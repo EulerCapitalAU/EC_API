@@ -8,7 +8,7 @@ class WSserver:
             self, 
             host: str, 
             port:int = 1000,
-            handler: Optional[Callable[Any]] = None
+            handler: Optional[Optional[Callable[[ServerConnection], Awaitable[None]]]] = None
         ):
         self.host: str = host
         self.port: int = port

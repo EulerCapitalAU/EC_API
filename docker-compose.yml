@@ -30,3 +30,10 @@ services:
     ports: ["8080:8080"]
     dns: ["1.1.1.1", "8.8.8.8"]
     dns_opt: ["single-request"]
+  mock_exchange_cqg:
+    image: ec_api_demo_app:latest
+    build: .
+    command: python -m tests.integration.demo.run_mock_exchange_cqg
+    ports: ["3342:3342", "3343:3343"]
+    dns: ["1.1.1.1", "8.8.8.8"]
+    dns_opt: ["single-request"]

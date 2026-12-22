@@ -1,5 +1,5 @@
 [credentials]
-HOST_NAME = "https://localhost:3342"
+HOST_NAME = "https://mock_exchange_cqg:3342"
 USR_NAME = "data_user_a"
 PASSWORD = "password_a"
 ACCOUNT_ID = 51138551
