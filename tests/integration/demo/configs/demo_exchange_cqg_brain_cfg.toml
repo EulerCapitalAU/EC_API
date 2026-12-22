@@ -44,6 +44,91 @@ scale = 0.01
 mu = 0.0
 sigma = 0.7
 
+[contract_metadata.CLE]
+cotract_id = 101
+contract_symbol = "CLE"
+correct_price_scale = 0.01
+display_price_scale = 100
+description = "Light Sweet Crude Oil Electronic Futures"
+title = "Crude Oil"
+tick_size = 0.01
+currency = "USD"
+tick_value = 10.0
+cfi_code = "FXXXSX"
+instrument_group_name = "Energy"
+session_info_id = 214
+short_instrument_group_name = "NRG"
+instrument_group_description = "Energy Futures"
+country_code = "US"
+
+[contract_metadata.HOE]
+cotract_id = 102
+contract_symbol = "HOE"
+correct_price_scale = 0.0001
+display_price_scale = 10000
+description = "Heating Oil Electronic Futures"
+title = "Heating Oil"
+tick_size = 0.0001
+currency = "USD"
+tick_value = 4.2
+cfi_code = "FXXXSX"
+instrument_group_name = "Energy"
+session_info_id = 214
+short_instrument_group_name = "NRG"
+instrument_group_description = "Energy Futures"
+country_code = "US"
+
+[contract_metadata.RBE]
+cotract_id = 103
+contract_symbol = "RBE"
+correct_price_scale = 0.0001
+display_price_scale = 10000
+description = "RBOB Gasoline Electronic Futures"
+title = "RBOB Gasoline"
+tick_size = 0.0001
+currency = "USD"
+tick_value = 4.2
+cfi_code = "FXXXSX"
+instrument_group_name = "Energy"
+session_info_id = 214
+short_instrument_group_name = "NRG"
+instrument_group_description = "Energy Futures"
+country_code = "US"
+
+[contract_metadata.QO]
+cotract_id = 104
+contract_symbol = "QO"
+correct_price_scale = 0.01
+display_price_scale = 100
+description = "E-mini Crude Oil Futures"
+title = "E-mini Crude Oil"
+tick_size = 0.01
+currency = "USD"
+tick_value = 2.5
+cfi_code = "FXXXSX"
+instrument_group_name = "Energy"
+session_info_id = 214
+short_instrument_group_name = "NRG"
+instrument_group_description = "Energy Futures"
+country_code = "US"
+
+[contract_metadata.QP]
+cotract_id = 105
+contract_symbol = "QP"
+correct_price_scale = 0.01
+display_price_scale = 100
+description = "E-mini RBOB Gasoline Futures"
+title = "E-mini RBOB Gasoline"
+tick_size = 0.01
+currency = "USD"
+tick_value = 2.5
+cfi_code = "FXXXSX"
+instrument_group_name = "Energy"
+session_info_id = 214
+short_instrument_group_name = "NRG"
+instrument_group_description = "Energy Futures"
+country_code = "US"
+
 [allowed_trade_crendential.trade_user_A]
 user_name = "trade_user_a"
 password = "password_a"
