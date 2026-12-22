@@ -247,13 +247,12 @@ class FakeServerBrainCQG(ServerBrain):
         
         # ----- Session and Crendential management ----
         self._allowed_account_credentials: dict[str, dict[str, dict[str, Any]]] = {"data": dict(), "trade": dict()} # {"data": {"user_a": {}}, "trade": {...}}
-        self._user_name_to_conn: dict[str, Hashable] = dict() # user_a -> conn
-        self._conn_to_user_name: dict[Hashable, str] = dict() # conn -> user_a
         self.account_session_state: dict[Hashable, SessionState] = dict() # conn -> State
         
-        self._session_token_registry: dict[str, dict[str, Any]] = dict()
-        self._session_conn_lookup: dict[str, Hashable] = dict()
+        self.session_token_registry: dict[str, dict[str, Any]] = dict() # uuid -> {"account_id":..., "conn":conn, "user_name":..., "basetime":...}
+        self.session_conn_lookup: dict[Hashable, str] = dict() # conn -> uuid
         
+        self._restore_wait_time_min: int = 5 # minutes
         # ----- Data Server -----
         self._vol_rng: random.Random = random.Random(1001)
 
@@ -1195,13 +1194,21 @@ class FakeServerBrainCQG(ServerBrain):
             for request_name in session_request_names:
                 match request_name:
                     case "logon":
-                        server_msg: ServerMsg = self.logon(client_msg, server_msg, conn, server_type = server_type)
+                        server_msg: ServerMsg = self.logon(
+                            client_msg, server_msg, conn, server_type = server_type
+                            )
+                        
                     case "logoff":
-                        server_msg: ServerMsg | None = self.logoff(client_msg, server_msg, conn)
+                        server_msg: ServerMsg | None = self.logoff(
+                            client_msg, server_msg, conn
+                            )
+                        
                     case "restore_or_join_session":
-                        ...
+                        server_msg = self.restore_conn(client_msg, server_msg, conn)
+                        
                     case "ping":
                        server_msg = self.ping_response(client_msg, server_msg)
+                       
                     case "pong": pass
                     
                     case _:
@@ -1247,16 +1254,24 @@ class FakeServerBrainCQG(ServerBrain):
                     
             # Session token minting
             session_token = uuid.uuid4().hex
-            
-            # Connection management
-            self._conn_to_user_name[conn] = client_msg.logon.user_name
-            self._user_name_to_conn[client_msg.logon.user_name] = conn
+            self.session_token_registry[session_token] = {
+                "account_id": crendential["account_id"],
+                "conn": conn,
+                "user_name": client_msg.logon.user_name,
+                "base_time": datetime.now().isoformat(),
+                "inactivity_timeout": self._restore_wait_time_min # minutes
+                }
+            self.session_conn_lookup[conn] = session_token
             
             self.account_session_state[conn] = SessionState.LOGGED_ON
             
             return build_logon_result_server_msg(
                 server_msg, res_code= LgRes.ResultCode.RESULT_CODE_SUCCESS,
-                session_token = session_token
+                session_token = session_token,
+                base_time = self.session_token_registry[session_token]["base_time"],
+                protocol_version_minor = client_msg.logon.protocol_version_minor,
+                protocol_version_major = client_msg.logon.protocol_version_major,
+                inactivity_timeout = self.session_token_registry[session_token]["inactivity_timeout"]
                 )
         except (InvalidUserCredentialError, KeyError) as e: 
             logger.warning(str(e))
@@ -1278,10 +1293,14 @@ class FakeServerBrainCQG(ServerBrain):
                 raise InvalidSessionStateOpError(
                     "Session State for this connection is not in LOGGED_ON"
                     )
-                        
-            user_name = self._conn_to_user_name[conn]
-            del self._user_name_to_conn[user_name]
-            del self._conn_to_user_name[conn]
+            session_token = self.session_conn_lookup.get(conn)
+            if not session_token:
+                raise InvalidSessionStateOpError(
+                    "session_token is missing"
+                    )
+
+            self.session_token_registry.pop(session_token, None)
+            self.session_conn_lookup.pop(conn, None)
             
             self.account_session_state[conn] = SessionState.LOGGED_OFF
 
@@ -1293,7 +1312,39 @@ class FakeServerBrainCQG(ServerBrain):
             logger.warning(str(e))
             return None
         
-    def restore_conn(self) -> ServerMsg: ...
+    def restore_conn(
+            self, client_msg: ClientMsg, server_msg: ServerMsg, conn:Hashable
+        ) -> ServerMsg:
+        try:
+            session_token = client_msg.restore_or_join_session.session_token
+            
+            if session_token not in self.session_token_registry:
+                raise InvalidSessionStateOpError(
+                    "Invalid Session Token."
+                    )
+                
+            if self.session_token_registry[session_token]["conn"] is not None:
+                # prevent this being called for an old connection
+                raise InvalidSessionStateOpError(
+                    "Connection has not been cleaned up for this session_token."
+                    )
+                
+            # register the new connection
+            self.session_token_registry[session_token]["conn"] = conn
+            
+            return build_restore_or_join_session_result_server_msg(
+                    server_msg,
+                    res_code = RstJoinSessRes.ResultCode.RESULT_CODE_SUCCESS,
+                    inactivity_timeout = self.session_token_registry[session_token]["inactivity_timeout"],
+                    base_time = self.session_token_registry[session_token]["base_time"],
+                    server_time = int(datetime.now().timestamp()),
+                )
+        
+        except InvalidSessionStateOpError as e:
+            logger.warning(str(e))
+            return build_restore_or_join_session_result_server_msg(
+                    server_msg, res_code = RstJoinSessRes.ResultCode.RESULT_CODE_FAILURE
+                    )
     
     def ping_response(self, client_msg: ClientMsg, server_msg: ServerMsg) -> ServerMsg:
         return build_pong_generic_server_msg(
@@ -1305,15 +1356,6 @@ class FakeServerBrainCQG(ServerBrain):
     def ping(self) -> ServerMsg:
         return build_ping_server_msg(ServerMsg(), token=self.mid())
 
-            
-    async def _restore_response(self, client_msg: ClientMsg) -> ServerMsg | None:
-        if self.success_decisions.get("restore") is not None:
-            if self.success_decisions['restore']:
-                server_msg = build_restore_or_join_session_result_server_msg(
-                    ServerMsg()                    
-                    )
-                return server_msg
-    
     # ---------------- Metadata ----------------
     def medtadata_request_handle(self, conn):
         if self.account_session_state.get(conn) != SessionState.LOGGED_ON:

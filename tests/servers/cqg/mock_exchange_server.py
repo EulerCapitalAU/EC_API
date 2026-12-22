@@ -5,6 +5,7 @@ from typing import Optional, Literal, AsyncIterator, Any
 
 import websockets
 from websockets.asyncio.server import ServerConnection, OPEN
+from websockets.exceptions import ConnectionClosed, ConcurrencyError
 
 from EC_API.ext.WebAPI.webapi_2_pb2 import ServerMsg, ClientMsg
 from EC_API.exceptions import (
@@ -169,12 +170,15 @@ class FakeExchangeServerCQG:
                 msg.ParseFromString(raw)
                 
                 await in_queue.put(msg)
-            except :
-                ...
             
             except asyncio.QueueShutDown:
                 break
-            
+            except (ConnectionClosed, ConcurrencyError):
+                session_token = self.brain.session_conn_lookup.get(conn)
+                self.session_token_registry[session_token]["conn"] = None
+                self.brain.account_session_state.pop(conn, None)
+                self.brain.session_conn_lookup.pop(conn, None)
+
     async def _server_send_loop(
             self, conn:ServerConnection,
             out_queue: asyncio.Queue, 
@@ -188,6 +192,13 @@ class FakeExchangeServerCQG:
             except asyncio.QueueShutDown:
                 break
             
+            except (ConnectionClosed, TypeError):
+                session_token = self.brain.session_conn_lookup.get(conn)
+                self.session_token_registry[session_token]["conn"] = None
+                
+                self.brain.account_session_state.pop(conn, None)
+                self.brain.session_conn_lookup.pop(conn, None)
+
     # ----- Data Server Core Functions/Tasks ----        
     async def _data_server_brain_loop(
             self, 

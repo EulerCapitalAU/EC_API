@@ -341,3 +341,15 @@ class AccountNotFoundError(ServerError):
 class FunctionUnsupportedError(ServerError):
     def __init__(self, message: str):
         super().__init__(message)
+
+class InvalidUserCredentialError(ServerError):
+    def __init__(self, message: str):
+        super().__init__(message)
+
+class InvalidSessionParaError(ServerError):
+    def __init__(self, message: str):
+        super().__init__(message)
+        
+class InvalidSessionStateOpError(ServerError):
+    def __init__(self, message: str):
+        super().__init__(message)

@@ -40,29 +40,38 @@ from EC_API.utility.base import to_significand_sint64_exponent_sint32
 def build_logon_result_server_msg(
         server_msg: ServerMsg,
         res_code: LgRes.ResultCode = LgRes.ResultCode.RESULT_CODE_SUCCESS,
-        session_token: str = ""
+        session_token: str = "",
+        base_time: str | None = None,
+        protocol_version_minor: int = 101,
+        protocol_version_major: int = 202,
+        inactivity_timeout: int = 5 # minutes
     ) -> ServerMsg:
 
     logon_result = server_msg.logon_result
     
     logon_result.result_code = res_code
-    logon_result.base_time = datetime.now().isoformat()
-    logon_result.protocol_version_minor = 101
-    logon_result.protocol_version_major = 202
+    logon_result.base_time = base_time if base_time is not None else datetime.now().isoformat()
+    logon_result.protocol_version_minor = protocol_version_minor if protocol_version_minor is not None else 101
+    logon_result.protocol_version_major = protocol_version_major if protocol_version_major is not None else 202
     logon_result.server_time = int(datetime.now().timestamp())
     logon_result.session_token = session_token
+    logon_result.inactivity_timeout = inactivity_timeout
     return server_msg
     
 def build_restore_or_join_session_result_server_msg(
         server_msg: ServerMsg,
-        res_code: RstJoinSessRes.ResultCode = RstJoinSessRes.ResultCode.RESULT_CODE_SUCCESS
+        res_code: RstJoinSessRes.ResultCode = RstJoinSessRes.ResultCode.RESULT_CODE_SUCCESS,
+        inactivity_timeout: int | None = None,
+        base_time: str = "",
+        server_time: int | None = None
     ) -> ServerMsg:
 
     restore_or_join_session_result = server_msg.restore_or_join_session_result
     
     restore_or_join_session_result.result_code = res_code
-    restore_or_join_session_result.base_time = datetime.now().isoformat()
-    restore_or_join_session_result.server_time = int(datetime.now().timestamp())
+    restore_or_join_session_result.base_time = datetime.now().isoformat() if not base_time else base_time
+    restore_or_join_session_result.server_time = int(datetime.now().timestamp()) if not server_time else server_time
+    restore_or_join_session_result.inactivity_timeout = inactivity_timeout if inactivity_timeout is not None else 0
     return server_msg
 
 def build_concurrent_connection_join_results_server_msg(
