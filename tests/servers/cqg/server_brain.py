@@ -2,6 +2,7 @@ import asyncio
 from enum import Enum
 from collections import defaultdict, deque
 from datetime import datetime
+import time
 import tomllib
 import random
 from typing import Any, Optional, Hashable
@@ -70,9 +71,6 @@ from tests.unit.fixtures.server_msg_builders_CQG import (
 from tests.servers.brains import ServerBrain
 from tests.servers.tape import SourceTape, GBMTape
 
-# =============================================================================
-#   (6) session-related basic functions implementation.
-# =============================================================================
 logger = logging.getLogger(__name__)
 
 TAPE_MAP = {
@@ -110,6 +108,9 @@ def is_session_request(client_msg: ClientMsg) -> bool:
        client_msg.HasField("password_change_routine_client") or\
        client_msg.HasField("set_collapsing_level_request"): return True
     return False
+
+def is_info_request(client_msg: ClientMsg) -> bool:
+    return 
 
 def is_mkt_data_sub_sts_success(mkt_data_sub_sts: MktDSubStatus) -> bool:
     return mkt_data_sub_sts.status_code == MktDSubStatus.StatusCode.STATUS_CODE_SUCCESS
@@ -1218,8 +1219,17 @@ class FakeServerBrainCQG(ServerBrain):
             return server_msg
                 
         except FunctionUnsupportedError as e:
-            logger.warning(str(e))            
-                    
+            logger.warning(str(e))          
+            
+    async def expire_token(self, token: str, inactivity_timeout: int) -> None:
+        if time.monotonic() - record["disconnected_at"] >= inactivity_timeout * 60:
+            return
+        await asyncio.sleep(inactivity_timeout*60) # inacativity is measured in minutes
+        record = self.session_token_registry.get(token)
+        if record is not None and record["conn"] is None:
+            del self.session_token_registry[token]
+
+    # --- Session function calls
     def logon(
             self, client_msg: ClientMsg, 
             server_msg: ServerMsg, conn: Hashable, 
@@ -1331,6 +1341,12 @@ class FakeServerBrainCQG(ServerBrain):
                 
             # register the new connection
             self.session_token_registry[session_token]["conn"] = conn
+            
+            # rebind new connection's session token lookup
+            self.session_conn_lookup[conn] = session_token
+            
+            # restore logon status
+            self.account_session_state[conn] = SessionState.LOGGED_ON
             
             return build_restore_or_join_session_result_server_msg(
                     server_msg,

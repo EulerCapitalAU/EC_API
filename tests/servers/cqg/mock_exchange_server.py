@@ -1,6 +1,7 @@
 import asyncio
 import functools
 import logging
+import time
 from typing import Optional, Literal, AsyncIterator, Any
 
 import websockets
@@ -57,6 +58,7 @@ class FakeExchangeServerCQG:
         self._data_connections: dict[ServerConnection, int] = dict()
         self._trade_connections: dict[ServerConnection, int] = dict()
                 
+        self._pending_expiry_tasks: dict[str, asyncio.Task] = dict()
         # -------- Async Event --------
         self._wait_interval: float = 0.5 # seconds
 
@@ -175,9 +177,21 @@ class FakeExchangeServerCQG:
                 break
             except (ConnectionClosed, ConcurrencyError):
                 session_token = self.brain.session_conn_lookup.get(conn)
-                self.session_token_registry[session_token]["conn"] = None
-                self.brain.account_session_state.pop(conn, None)
-                self.brain.session_conn_lookup.pop(conn, None)
+                
+                if session_token is not None:
+                    self.brain.session_token_registry[session_token]["conn"] = None
+                    self.brain.session_token_registry[session_token]["disconnected_at"] = time.monotonic()
+                    
+                    self.brain.account_session_state.pop(conn, None)
+                    self.brain.session_conn_lookup.pop(conn, None)
+                    
+                    
+                    inactivity_timeout = self.brain.session_token_registry[session_token]["inactivity_timeout"]
+                    self._pending_expiry_tasks[session_token] = asyncio.create_task(
+                        self.brain.expire_token(session_token, inactivity_timeout)
+                        )
+                    break
+
 
     async def _server_send_loop(
             self, conn:ServerConnection,
@@ -194,10 +208,19 @@ class FakeExchangeServerCQG:
             
             except (ConnectionClosed, TypeError):
                 session_token = self.brain.session_conn_lookup.get(conn)
-                self.session_token_registry[session_token]["conn"] = None
                 
-                self.brain.account_session_state.pop(conn, None)
-                self.brain.session_conn_lookup.pop(conn, None)
+                if session_token is not None:
+                    self.brain.session_token_registry[session_token]["conn"] = None
+                    self.brain.session_token_registry[session_token]["disconnected_at"] = time.monotonic()
+    
+                    self.brain.account_session_state.pop(conn, None)
+                    self.brain.session_conn_lookup.pop(conn, None)
+                    
+                    inactivity_timeout = self.brain.session_token_registry[session_token]["inactivity_timeout"]
+                    self._pending_expiry_tasks[session_token] = asyncio.create_task(
+                        self.brain.expire_token(session_token, inactivity_timeout)
+                        )
+                break
 
     # ----- Data Server Core Functions/Tasks ----        
     async def _data_server_brain_loop(
