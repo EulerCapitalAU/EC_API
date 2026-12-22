@@ -1,9 +1,9 @@
 [credentials]
-HOST_NAME = ""
-USR_NAME = ""
-PASSWORD = ""
-ACCOUNT_ID = ""
-PRIVATE_LABEL = ""
+HOST_NAME = "https://localhost:3343"
+USR_NAME = "trade_user_a"
+PASSWORD = "password_a"
+ACCOUNT_ID = 51138551
+PRIVATE_LABEL = "private_label_a"
 
 [trade_recorders]
 TRADE_LOG_DB_ADDR = ""

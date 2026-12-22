@@ -1,3 +1,9 @@
+[data_server_setup]
+host_name = "https://localhost:3342"
+
+[trade_server_setup]
+host_name = "https://localhost:3343"
+
 [allowed_symbols.CLE]
 tape_type = "GBM"
 seed = 1001 
@@ -37,3 +43,27 @@ start_s =  101575
 scale = 0.01
 mu = 0.0
 sigma = 0.7
+
+[allowed_trade_crendential.trade_user_A]
+user_name = "trade_user_a"
+password = "password_a"
+account_id = 51138551
+private_label = "private_label_a"
+
+[allowed_data_crendential.data_user_A]
+user_name = "data_user_a"
+password = "password_a"
+account_id = 51138551
+private_label = "private_label_a"
+
+[allowed_trade_crendential.trade_user_B]
+user_name = "trade_user_b"
+password = "password_b"
+account_id = 51431453
+private_label = "private_label_b"
+
+[allowed_data_crendential.data_user_B]
+user_name = "data_user_b"
+password = "password_b"
+account_id = 51431453
+private_label = "private_label_b"
