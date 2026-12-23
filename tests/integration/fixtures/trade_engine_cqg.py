@@ -147,7 +147,7 @@ class TradeEngineController(Controller):
         if len(in_stream_name.split(":")) !=3:
             raise ControllerInputError("Incorrect format for stream_name input.")
             
-        sub_scope = in_stream_name.split(":")[-2] 
+        sub_scope = in_stream_name.split(":")[0] 
         symbol_name = in_stream_name.split(":")[-1]
 
         # Check if it can be legally removed.
@@ -495,6 +495,8 @@ class TradeEngineCQG:
                 raise ControllerInputError("Channel's 'in_streams' is not configured.")
             # subscribe all the trade subscriptions and pre-resolve symbols
             for stream_name in self.channel.in_streams:
+                if stream_name == self.CTRL_STREAM:
+                    continue
                 await self.controller.bootstrap_in_stream(
                     stream_name, callback=self._add_send_task_to_map
                     )
@@ -504,11 +506,7 @@ class TradeEngineCQG:
             return False
         return True
 
-    async def stop(self) -> bool:
-        #if self._stop_evt.is_set():
-        #    return False
-        #self._stop_evt.set()
-        
+    async def stop(self) -> bool:        
         logoff_done = True
         if self.trade_session.state == ConnectionState.CONNECTED_LOGON:
             try: # logoff                    

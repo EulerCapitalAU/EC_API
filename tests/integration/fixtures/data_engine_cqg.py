@@ -49,6 +49,10 @@ class Controller(Protocol):
             callback: Optional[Callable[[Any], Any]] = None,
         ) -> Optional[Any]: ...
 
+########
+# (1) add symobl_resolution and streaming function
+# (2) check if the DataFeed is updated and tick buffer stat calculated.
+##########
 
 class DataEngineController(Controller):
     def __init__(
