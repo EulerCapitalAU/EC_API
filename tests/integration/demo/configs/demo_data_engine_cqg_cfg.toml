@@ -1,6 +1,6 @@
 [credentials]
-HOST_NAME = "https://mock_exchange_cqg:3342"
-USR_NAME = "data_user_a"
+HOST_NAME = "ws://mock_exchange_cqg:3342"
+USR_NAME = "data_user_A"
 PASSWORD = "password_a"
 ACCOUNT_ID = 51138551
 PRIVATE_LABEL = "private_label_a"

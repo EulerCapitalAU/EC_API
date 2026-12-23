@@ -124,25 +124,25 @@ instrument_group_description = "Energy Futures"
 country_code = "US"
 
 [allowed_trade_crendential.trade_user_A]
-user_name = "trade_user_a"
+user_name = "trade_user_A"
 password = "password_a"
 account_id = 51138551
 private_label = "private_label_a"
 
 [allowed_data_crendential.data_user_A]
-user_name = "data_user_a"
+user_name = "data_user_A"
 password = "password_a"
 account_id = 51138551
 private_label = "private_label_a"
 
 [allowed_trade_crendential.trade_user_B]
-user_name = "trade_user_b"
+user_name = "trade_user_B"
 password = "password_b"
 account_id = 51431453
 private_label = "private_label_b"
 
 [allowed_data_crendential.data_user_B]
-user_name = "data_user_b"
+user_name = "data_user_B"
 password = "password_b"
 account_id = 51431453
 private_label = "private_label_b"
