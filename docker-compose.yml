@@ -1,6 +1,46 @@
 services:
   redis:
     image: redis:7
+    
+  mock_exchange_cqg:
+    image: ec_api_demo_app:latest
+    build: .
+    command: python -m tests.integration.demo.run_mock_exchange_cqg
+    ports: ["3342:3342", "3343:3343"]
+    dns: ["1.1.1.1", "8.8.8.8"]
+    dns_opt: ["single-request"]
+    healthcheck:
+        test: ["CMD", "python3", "-c",
+               "import socket; [socket.create_connection(('localhost', p), timeout=1).close() for p in (3342, 3343)]"]
+        interval: 2s
+        timeout: 2s
+        retries: 15
+        start_period: 3s
+        
+  data_engine:
+    image: ec_api_demo_app:latest
+    build: .
+    command: python -m tests.integration.demo.run_data_engine_cqg
+    depends_on: 
+        redis:
+            condition: service_started
+        mock_exchange_cqg:
+            condition: service_healthy
+    dns: ["1.1.1.1", "8.8.8.8"]
+    dns_opt: ["single-request"]
+
+  trade_engine:
+    image: ec_api_demo_app:latest
+    build: .
+    command: python -m tests.integration.demo.run_trade_engine_cqg
+    depends_on: 
+        redis:
+            condition: service_started
+        mock_exchange_cqg:
+            condition: service_healthy
+    dns: ["1.1.1.1", "8.8.8.8"]
+    dns_opt: ["single-request"]
+    
   monitor_engine:  
     image: ec_api_demo_app:latest
     build: .
@@ -8,32 +48,12 @@ services:
     depends_on: [redis]
     dns: ["1.1.1.1", "8.8.8.8"]
     dns_opt: ["single-request"]
-  data_engine:
-    image: ec_api_demo_app:latest
-    build: .
-    command: python -m tests.integration.demo.run_data_engine_cqg
-    depends_on: [redis]
-    dns: ["1.1.1.1", "8.8.8.8"]
-    dns_opt: ["single-request"]
-  trade_engine:
-    image: ec_api_demo_app:latest
-    build: .
-    command: python -m tests.integration.demo.run_trade_engine_cqg
-    depends_on: [redis]
-    dns: ["1.1.1.1", "8.8.8.8"]
-    dns_opt: ["single-request"]
+    
   control_panel:
     image: ec_api_demo_app:latest
     build: .
     command: python -m tests.integration.demo.run_control_panel
     depends_on: [redis]
     ports: ["8080:8080"]
-    dns: ["1.1.1.1", "8.8.8.8"]
-    dns_opt: ["single-request"]
-  mock_exchange_cqg:
-    image: ec_api_demo_app:latest
-    build: .
-    command: python -m tests.integration.demo.run_mock_exchange_cqg
-    ports: ["3342:3342", "3343:3343"]
     dns: ["1.1.1.1", "8.8.8.8"]
     dns_opt: ["single-request"]
