@@ -6,8 +6,8 @@ from tests.servers.cqg.server_brain import FakeServerBrainCQG
 async def main():
     brain = FakeServerBrainCQG()
     exchange = FakeExchangeServerCQG(
-        data_host = "localhost", data_port= 3342,
-        trade_host = "localhost", trade_port= 3343,
+        data_host = "0.0.0.0", data_port= 3342,
+        trade_host = "0.0.0.0", trade_port= 3343,
         brain = brain,
         brain_cfg = "tests/integration/demo/configs/demo_exchange_cqg_brain_cfg.toml"
 
