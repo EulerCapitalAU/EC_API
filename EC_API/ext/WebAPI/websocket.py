@@ -741,9 +741,10 @@ class WebSocket:
         return self._send(frame)
 
     def _close(self):
-        # Close the underlying socket
-        self.socket.close()
-        self.socket = None
+        if self.socket is not None: #ADDED
+            # Close the underlying socket
+            self.socket.close()
+            self.socket = None
 
     def _mask(self, buf, mask):
         # Mask a frame

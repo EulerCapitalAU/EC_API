@@ -33,11 +33,14 @@ class WebApiClient:
             #print("Incomplete client message sent:\n" + str(client_msg))
 
     def receive_server_message(self):
-        server_msg = ServerMsg()
         data = self.websocket_client.recvmsg()
+        if data is None:
+            return None
+        server_msg = ServerMsg()
+        #data = self.websocket_client.recvmsg()
         server_msg.ParseFromString(data)
 
         if self._need_to_log:
             pass
-            print("Server message received:\n" + str(server_msg))
+            #print("Server message received:\n" + str(server_msg))
         return server_msg
