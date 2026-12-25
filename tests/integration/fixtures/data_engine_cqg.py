@@ -145,13 +145,8 @@ class DataEngineCQG:
             )
 
         # ---- Sessions setting ----
-        self.conn: Connect = ConnectCQG(
-            self.HOST_NAME, 
-            self.USR_NAME, 
-            self.PASSWORD, 
-            self.ACCOUNT_ID
-            )
-        self.monitor: MonitorDataCQG = MonitorDataCQG(self.conn)
+        self.conn: Optional[ConnectCQG] = None
+        self.monitor: Optional[MonitorDataCQG] = None
         self.num_logon_trial: int = 10
         self.num_logoff_trial: int = 10
 
@@ -168,9 +163,7 @@ class DataEngineCQG:
         
         # ---- Channel and Control----
         self.CTRL_STREAM: str = "CMD:DataEngineCQG"
-        self.controller: Controller = DataEngineController(
-            self.monitor, self.channel,
-            )
+        self.controller: Optional[Controller] = None
         self._control_task: Optional[asyncio.Task] = None
         
         # ---- State Control ----
@@ -285,7 +278,23 @@ class DataEngineCQG:
 
     # -------- Engine LifeCycle
     async def _setup(self) -> bool:
-        try: # Connect to channel                
+        try: # Connect to channel        
+        
+        
+            # Create new connection and monitor objects            
+            self.conn: Connect = ConnectCQG(
+                self.HOST_NAME, 
+                self.USR_NAME, 
+                self.PASSWORD, 
+                self.ACCOUNT_ID
+                )
+            self.monitor: MonitorDataCQG = MonitorDataCQG(self.conn)
+
+            # init controller and channel
+            self.controller: Controller = DataEngineController(
+                self.monitor, self.channel,
+                )
+            
             # start monitor
             await self.monitor.__aenter__()
             monitor_started = (self.monitor.state in (

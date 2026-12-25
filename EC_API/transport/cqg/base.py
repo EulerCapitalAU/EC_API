@@ -93,7 +93,8 @@ class TransportCQG:
             try:
                 self._client.send_client_message(msg)
             except WebSocketWantWriteError as e:
-                raise TransportSendError(f"Send Buffer Full [WantWrite]:{e}.")
+                continue
+                #raise TransportSendError(f"Send Buffer Full [WantWrite]:{e}.")
             except OSError as e:
                 raise TransportSendError(f"Send socket error [{e.errno}]:{e}.")
             except (TypeError, ValueError) as e:
@@ -107,7 +108,8 @@ class TransportCQG:
             try:
                 server_msg = self._client.receive_server_message()
             except WebSocketWantReadError as e:
-                raise TransportRecvError(f"Recv Buffer Empty [WantRead]:{e}.")
+                continue
+                #raise TransportRecvError(f"Recv Buffer Empty [WantRead]:{e}.")
             except OSError as e:
                 raise TransportRecvError(f"Recv socket error [{e.errno}]: {e}.")
             except google.protobuf.message.DecodeError as e:
