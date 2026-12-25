@@ -234,7 +234,7 @@
                 onclick="this.closest('.av-toggle').dataset.state='off'; document.getElementById('freeze-data').dataset.state='pause';">&#9211;</button>
             </div>
 
-            <div class="av-toggle" data-state="pause" id="freeze-data">
+            <div class="av-toggle" data-state="play" id="freeze-data">
               <button class="btn-accent btn-circle av-pause" title="Pause"
                 hx-post="/action/cmd/freeze_data_engine" hx-swap="none"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
@@ -332,7 +332,7 @@
                 onclick="this.closest('.av-toggle').dataset.state='off'; document.getElementById('freeze-trade').dataset.state='pause';">&#9211;</button>
             </div>
 
-            <div class="av-toggle" data-state="pause" id="freeze-trade">
+            <div class="av-toggle" data-state="play" id="freeze-trade">
               <button class="btn-accent btn-circle av-pause" title="Pause"
                 hx-post="/action/cmd/freeze_trade_engine" hx-swap="none"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
@@ -447,7 +447,7 @@
         
           <h2>Engine Control</h2>
           <div class="row transport">
-            <div class="av-toggle" data-state="pause" id="freeze-monitor">
+            <div class="av-toggle" data-state="play" id="freeze-monitor">
               <button class="btn-accent btn-circle av-pause" title="Pause"
                 hx-post="/action/cmd/freeze_monitor_engine" hx-swap="none"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'
