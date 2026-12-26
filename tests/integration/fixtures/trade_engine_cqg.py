@@ -42,6 +42,10 @@ from tests.integration.fixtures.engine_enums import (
 
 logger = logging.getLogger(__name__)
 
+########
+# (1) Fix
+# (2) check if the DataFeed is updated and tick buffer stat calculated.
+##########
 class Controller(Protocol):
     async def add_in_stream(
             self, in_stream_name: str,
@@ -263,18 +267,8 @@ class TradeEngineCQG:
             ) 
             
         # ---- Sessions setting ----
-        self.conn: Connect = ConnectCQG(
-            self.HOST_NAME, 
-            self.USR_NAME, 
-            self.PASSWORD, 
-            self.ACCOUNT_ID
-            )
-        self.trade_session: TradeSessionCQG = TradeSessionCQG(
-            self.conn,
-            ord_sts_recorder=self.ord_sts_recorder,
-            pos_sts_recorder=self.pos_sts_recorder,
-            acc_summ_recorder=self.acc_summ_recorder
-            )
+        self.conn: Optional[ConnectCQG] = None
+        self.trade_session: Optional[TradeSessionCQG] = None
         self.num_logon_trial: int = 10
         self.num_logoff_trial: int = 10
         
@@ -294,9 +288,7 @@ class TradeEngineCQG:
         
         # ---- Channel and Control----
         self.CTRL_STREAM: str = "CMD:TradeEngineCQG"
-        self.controller: Controller = TradeEngineController(
-            self.trade_session, self.channel, self.PREC
-            )
+        self.controller: Optional[Controller] = None
         self._control_task: Optional[asyncio.Task] = None
         
         # ---- State Control ----
@@ -442,6 +434,26 @@ class TradeEngineCQG:
     # -------- Engine LifeCycle
     async def _setup(self) -> bool:
         try:             
+            if self.conn is None:
+                # create connection and trade session
+                self.conn: Connect = ConnectCQG(
+                    self.HOST_NAME, 
+                    self.USR_NAME, 
+                    self.PASSWORD, 
+                    self.ACCOUNT_ID
+                    )
+                self.trade_session: TradeSessionCQG = TradeSessionCQG(
+                    self.conn,
+                    ord_sts_recorder=self.ord_sts_recorder,
+                    pos_sts_recorder=self.pos_sts_recorder,
+                    acc_summ_recorder=self.acc_summ_recorder
+                    )
+                
+                # Setup Controller
+                self.controller: Optional[Controller] = TradeEngineController(
+                    self.trade_session, self.channel, self.PREC
+                    )
+
             # start trade session
             trade_session_start = await self.trade_session.start()
             if not trade_session_start:
@@ -528,6 +540,10 @@ class TradeEngineCQG:
             
         # --- stop trade_session
         trade_session_stopped = await self.trade_session.stop()
+        self.conn = None
+        self.trade_session = None
+        self.controller = None
+        
         if not trade_session_stopped:
             logger.error("[Trade Engine] Trade Session is not stopped.")
         self._stop_evt.clear()
@@ -608,6 +624,8 @@ class TradeEngineCQG:
                     is_started = await self.start()
                     if not is_started:
                         logger.error("[Trade Engine] Trade Session failed to start.")
+                    else:
+                        logger.info("[Trade Engine] Engine Started.")
                         
                 if self._stop_evt.is_set() and self.state in (
                         EngineState.READY, EngineState.RUNNING, EngineState.FROZEN
@@ -615,12 +633,16 @@ class TradeEngineCQG:
                     is_stopped = await self.stop()
                     if is_stopped:
                         self._state_mgr.transition_to(EngineState.READY)
-                                    
+                        logger.info("[Trade Engine] Engine Stopped.")
+
                 if self._freeze_evt.is_set() and self.state is EngineState.RUNNING:
                     await self._freeze()
+                    logger.info("[Trade Engine] Engine Frozen.")
+
                 elif not self._freeze_evt.is_set() and self.state is EngineState.FROZEN:
                     await self._unfreeze()
-                
+                    logger.info("[Trade Engine] Engine Unfrozen.")
+
         except ChannelMissingSettingError as e:
             logger.warning("[Trade Engine]: %s", e)
             
@@ -628,6 +650,7 @@ class TradeEngineCQG:
             is_shutdown = await self.shutdown()
             if is_shutdown:
                 self._state_mgr.transition_to(EngineState.TERMINATED)
+                logger.info("[Trade Engine] Engine Terminated.")
 
              
 if __name__ == "__main__":...

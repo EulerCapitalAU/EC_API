@@ -388,10 +388,10 @@ class MonitorEngine:
                 self.wait_time = float(cmd[1])
                 logger.info(f"[Monitor Engine] wait_time updated: {cmd[1]}")
                 
-            case "CMD:start_engine":
-                await self.request_start()
-            case "CMD:stop_engine":
-                await self.request_stop()
+            #case "CMD:start_engine":
+            #    await self.request_start()
+            #case "CMD:stop_engine":
+            #    await self.request_stop()
             case "CMD:freeze_engine":
                 await self.request_freeze()
             case "CMD:unfreeze_engine":
@@ -531,13 +531,13 @@ class MonitorEngine:
         self._freeze_evt.clear()
         self._notify_evt.set()
         
-    async def request_start(self) -> None:
-        self._start_evt.set()
-        self._notify_evt.set()
+    ##async def request_start(self) -> None:
+    #    self._start_evt.set()
+    #    self._notify_evt.set()
         
-    async def request_stop(self) -> None:
-        self._stop_evt.set()  
-        self._notify_evt.set()
+    #async def request_stop(self) -> None:
+    #    self._stop_evt.set()  
+    #    self._notify_evt.set()
         
     async def request_shutdown(self) -> None:
         self._terminate_evt.set()
@@ -558,23 +558,37 @@ class MonitorEngine:
                 self._notify_evt.clear()
 
                 # ---- Event handling
-                if self._start_evt.is_set() and self.state is EngineState.READY: #
-                    is_started = await self.start()
-                    if not is_started:
-                        logger.error("[Monitor Engine] Trade Session failed to start.")
-                        
-                if self._stop_evt.is_set() and self.state in (
-                        EngineState.READY, EngineState.RUNNING, EngineState.FROZEN
-                    ):
-                    is_stopped = await self.stop()
-                    if is_stopped:
-                        self._state_mgr.transition_to(EngineState.READY)
-                                    
+                is_started = await self.start()
+                if not is_started:
+                    logger.error("[Monitor Engine] Trade Session failed to start.")
+                else:
+                    logger.info("[Monitor Engine] Engine Started.")
+
+# =============================================================================
+#                 if self._start_evt.is_set() and self.state is EngineState.READY: #
+#                     is_started = await self.start()
+#                     if not is_started:
+#                         logger.error("[Monitor Engine] Trade Session failed to start.")
+#                     else:
+#                         logger.info("[Monitor Engine] Engine Started.")
+# 
+#                 if self._stop_evt.is_set() and self.state in (
+#                         EngineState.READY, EngineState.RUNNING, EngineState.FROZEN
+#                     ):
+#                     is_stopped = await self.stop()
+#                     if is_stopped:
+#                         self._state_mgr.transition_to(EngineState.READY)
+#                         logger.info("[Monitor Engine] Engine Stopped.")
+# =============================================================================
+
                 if self._freeze_evt.is_set() and self.state is EngineState.RUNNING:
                     await self._freeze()
+                    logger.info("[Monitor Engine] Engine Frozen.")
+                    
                 elif not self._freeze_evt.is_set() and self.state is EngineState.FROZEN:
                     await self._unfreeze()
-                
+                    logger.info("[Monitor Engine] Engine Unfrozen.")
+
         except ChannelMissingSettingError as e:
             logger.warning("[Monitor Engine]: %s", e)
             
@@ -582,5 +596,6 @@ class MonitorEngine:
             is_shutdown = await self.shutdown()
             if is_shutdown:
                 self._state_mgr.transition_to(EngineState.TERMINATED)
+                logger.info("[Monitor Engine] Engine Terminated.")
 
 if __name__ == "__main__":...

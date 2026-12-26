@@ -186,8 +186,11 @@ class DataEngineCQG:
             if self.state is not EngineState.RUNNING:
                 continue            
             try:
+                logger.info(f"{symbol_name} parsed_msg: {parsed_msg}")
                 await self.channel.broadcast(parsed_msg, out_stream_name)
             except ChannelBroadcastError:
+                logger.warning(f"broadcasterror_{symbol_name}")
+
                 pass # no logging, latency senstivie
 
     def _add_new_data_stream_task(self, out_stream_name: str) -> None:
@@ -209,13 +212,13 @@ class DataEngineCQG:
 
     # ------- Controls
     async def command_response(self, cmd: tuple[Any, ...]) -> None:
-        match cmd[0]: # ("CMD:add_stream", "mkt_data:WTI")
+        match cmd[0]: # ("CMD:add_stream", "mkt_data:trade_tick:WTI")
             case "CMD:add_stream":
                 # Check if symbol_name is valid
-                
                 await self.controller.add_out_stream(
                     cmd[1], callback = self._add_new_data_stream_task
                     )
+                logger.info(f"New Data Stream Task Spawned: {cmd[1]}")
             case "CMD:remove_stream":
                 task = await self.controller.remove_out_stream(
                     cmd[1], callback = self._remove_data_stream_task)
@@ -224,6 +227,8 @@ class DataEngineCQG:
                         await task          # await ONLY here — to let CancelledError settle
                     except asyncio.CancelledError:
                         pass
+                logger.info(f"New Data Stream Task Despawned: {cmd[1]}")
+
             case "CMD:start_engine":
                 await self.request_start()
             case "CMD:stop_engine":
@@ -280,21 +285,21 @@ class DataEngineCQG:
     async def _setup(self) -> bool:
         try: # Connect to channel        
         
-        
-            # Create new connection and monitor objects            
-            self.conn: Connect = ConnectCQG(
-                self.HOST_NAME, 
-                self.USR_NAME, 
-                self.PASSWORD, 
-                self.ACCOUNT_ID
-                )
-            self.monitor: MonitorDataCQG = MonitorDataCQG(self.conn)
-
-            # init controller and channel
-            self.controller: Controller = DataEngineController(
-                self.monitor, self.channel,
-                )
-            
+            if self.conn is None:
+                # Create new connection and monitor objects            
+                self.conn: Connect = ConnectCQG(
+                    self.HOST_NAME, 
+                    self.USR_NAME, 
+                    self.PASSWORD, 
+                    self.ACCOUNT_ID
+                    )
+                self.monitor: MonitorDataCQG = MonitorDataCQG(self.conn)
+    
+                # init controller and channel
+                self.controller: Controller = DataEngineController(
+                    self.monitor, self.channel,
+                    )
+                
             # start monitor
             await self.monitor.__aenter__()
             monitor_started = (self.monitor.state in (
@@ -378,10 +383,14 @@ class DataEngineCQG:
         except (ConnectRequestError, ConnectTimeOutError) as e:
             logger.warning("[Data Engine]: %s", e)
             
-        monitor_stopped = self.monitor.state == ConnectionState.CLOSED
+        monitor_stopped = (self.monitor.state == ConnectionState.CLOSED)
         if not monitor_stopped:
             logger.error("[Data Engine] Monitor is not stopped.")
             
+        self.conn = None
+        self.monitor = None
+        self.controller = None
+
         self._stop_evt.clear()
         return (logoff_done and monitor_stopped)
     
@@ -414,7 +423,6 @@ class DataEngineCQG:
             logger.warning("[Data Engine]: %s", e)
             channel_disconnected = False
 
-        #self._state_mgr.transition_to(EngineState.TERMINATED)
         return (stream_cleanup_done and channel_disconnected)
         
     # --- Engine request methods ----
@@ -457,6 +465,8 @@ class DataEngineCQG:
                     is_started = await self.start()
                     if not is_started:
                         logger.error("[Data Engine] Data Session failed to start.")
+                    else:
+                        logger.info("[Data Engine] Engine Started.")
                         
                 if self._stop_evt.is_set() and self.state in (
                         EngineState.READY, EngineState.RUNNING, EngineState.FROZEN
@@ -464,11 +474,15 @@ class DataEngineCQG:
                     is_stopped = await self.stop()
                     if is_stopped:
                         self._state_mgr.transition_to(EngineState.READY)
+                        logger.info("[Data Engine] Engine Stopped.")
                                     
                 if self._freeze_evt.is_set() and self.state is EngineState.RUNNING:
                     await self._freeze()
+                    logger.info("[Data Engine] Engine Frozen.")
+                    
                 elif not self._freeze_evt.is_set() and self.state is EngineState.FROZEN:
                     await self._unfreeze()
+                    logger.info("[Data Engine] Engine Unfrozen")
                 
         except ChannelMissingSettingError as e:
             logger.warning("[Data Engine]: %s", e)
@@ -477,7 +491,7 @@ class DataEngineCQG:
             is_shutdown = await self.shutdown()
             if is_shutdown:
                 self._state_mgr.transition_to(EngineState.TERMINATED)
-
+                logger.info("[Data Engine] Engine Terminated.")
 if __name__ == "__main__":
     engine = DataEngineCQG(
         usr_cfg = "test_cre", 
