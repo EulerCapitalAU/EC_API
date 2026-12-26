@@ -233,36 +233,38 @@ class FakeExchangeServerCQG:
                     server_msg: ServerMsg = self.brain.market_data_subscription_handle(
                         mkt_data_sub, data_stream_registry, conn
                         )
+                    logger.debug(f"mkt_sub_response:{server_msg}")
                     
                     if server_msg is not None:
                         await out_queue.put(server_msg)
 
-                    # Check for market_subscription               
-                    if len(server_msg.market_data_subscription_statuses) > 0:    
-                         for mkt_data_sub_sts in server_msg.market_data_subscription_statuses:                                
-                             if is_mkt_data_sub_sts_success(mkt_data_sub_sts):
-                                 symbol_name = self.brain.symbol_registry.get_symbol_name(
-                                         mkt_data_sub_sts.contract_id
-                                     )
-                                 # send out a snpashot first
-                                 
-                                # Spawn mkt data stream task 
-                                # case 1: TradeTick 
-                                 if is_mkt_data_sub_sts_trade_tick_msg(mkt_data_sub_sts):
-                                    stream_queue, stream_task = self.brain.spawn_mkt_data_stream(
-                                        symbol_name, out_queue
-                                        )
-                                    
-                                    if stream_queue is not None and stream_task is not None:
-                                         data_stream_registry[symbol_name] = stream_task
-                                         stream_task.add_done_callback(
-                                            functools.partial(self.brain.on_stream_task_done, symbol_name)
+                        # Check for market_subscription               
+                        if len(server_msg.market_data_subscription_statuses) > 0:    
+                             for mkt_data_sub_sts in server_msg.market_data_subscription_statuses:                                
+                                 if is_mkt_data_sub_sts_success(mkt_data_sub_sts):
+                                     symbol_name = self.brain.symbol_registry.get_symbol_name(
+                                             mkt_data_sub_sts.contract_id
+                                         )
+                                     # send out a snpashot first
+                                     
+                                    # Spawn mkt data stream task 
+                                    # case 1: TradeTick 
+                                     if is_mkt_data_sub_sts_trade_tick_msg(mkt_data_sub_sts):
+                                        stream_queue, stream_task = self.brain.spawn_mkt_data_stream(
+                                            symbol_name, out_queue
                                             )
-                                 # case 2: Unsub path 
-                                 elif is_mkt_data_sub_sts_unsub_msg(mkt_data_sub_sts):
-                                     task = data_stream_registry.pop(symbol_name, None)
-                                     if task is not None:
-                                         task.cancel() # This also unsubscribe from stream router            
+                                        logger.info(f"[Mock Exchange] Market Data Stream task for {symbol_name} Spawned.")
+                                        
+                                        if stream_queue is not None and stream_task is not None:
+                                             data_stream_registry[symbol_name] = stream_task
+                                             stream_task.add_done_callback(
+                                                functools.partial(self.brain.on_stream_task_done, symbol_name)
+                                                )
+                                     # case 2: Unsub path 
+                                     elif is_mkt_data_sub_sts_unsub_msg(mkt_data_sub_sts):
+                                         task = data_stream_registry.pop(symbol_name, None)
+                                         if task is not None:
+                                             task.cancel() # This also unsubscribe from stream router            
                                                              
             # Session related response
             if is_session_request(client_msg): # session handling
@@ -270,12 +272,15 @@ class FakeExchangeServerCQG:
                  
                 if server_msg is not None:
                     await out_queue.put(server_msg)
+                    logger.debug(f"session response: {server_msg}")
+
                     
             if is_info_request(client_msg):
                 server_msg: ServerMsg = self.brain.medtadata_request_handle(client_msg, conn)
                  
                 if server_msg is not None:
-                   await out_queue.put(server_msg)
+                    await out_queue.put(server_msg)
+                    logger.debug(f"Metadata response: {server_msg}")
 
             
     # ----- Trade Server Core Functions/Tasks ----        

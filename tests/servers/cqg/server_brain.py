@@ -419,7 +419,7 @@ class FakeServerBrainCQG(ServerBrain):
             self._trade_matchers_registry[symbol_name] = asyncio.create_task(
                 self._matcher_loop(symbol_name) 
                 )
-            
+            logger.info(f"Symbol: {symbol_name}'s data production loop created")
             #self._latest_contract_id +=1
             
         except DuplicateSymbolError as e:
