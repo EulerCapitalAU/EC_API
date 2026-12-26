@@ -1,9 +1,12 @@
 import asyncio
+import logging
 import signal
 from tests.servers.cqg.mock_exchange_server import FakeExchangeServerCQG
 from tests.servers.cqg.server_brain import FakeServerBrainCQG
 
 async def main():
+    logging.basicConfig(level=logging.DEBUG)
+    logging.getLogger("websockets").setLevel(logging.WARNING)
     brain = FakeServerBrainCQG()
     exchange = FakeExchangeServerCQG(
         data_host = "0.0.0.0", data_port= 3342,
