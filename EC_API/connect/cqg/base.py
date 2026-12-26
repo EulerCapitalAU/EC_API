@@ -424,8 +424,7 @@ class ConnectCQG(Connect):
                                         await self._misc_queue.put(msg)
                                         self._dust_bin_evt.set()
 
-            except asyncio.CancelledError as e:
-                logger.error(str(e))
+            except asyncio.CancelledError:
                 raise
             except TransportConnectError as e:
                 logger.error(f"TransportConnectError, reconenction initiated: {str(e)}")
@@ -611,7 +610,7 @@ class ConnectCQG(Connect):
         # symbol Resolution
         with msg_io_error_handler(SymbolResolutionError, timeout_error=ConnectTimeOutError):
             rid = self.rid()
-            msg = build_resolve_symbol_msg(symbol, rid, subscribe=True)
+            msg = build_resolve_symbol_msg(symbol, rid)
 
             msg_key = ("info", "information_reports:symbol_resolution_report", "id", rid)
             fut = self._msg_router.register_key(msg_key)

@@ -123,6 +123,7 @@ class MonitorDataCQG(Monitor):
         if symbol_name not in self._symbol_registry.sym_to_contract_ids.keys():
             try:
                 metadatas = await self.conn.resolve_symbol(symbol_name)
+                logger.debug(f"[monitor.stream()] Recieved Metadata {metadatas}")
                 print("[stream()] metadata", metadatas)
                 for metadata in metadatas:
                     print(

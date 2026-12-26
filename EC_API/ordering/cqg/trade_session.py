@@ -271,8 +271,7 @@ class TradeSessionCQG:
 
                 #!!! TODO: TTL retirement for snapshots if the scale demands it
 
-            except asyncio.CancelledError as e:
-                logger.error(str(e))
+            except asyncio.CancelledError:
                 raise
             except TransportConnectError as e:
                 logger.error(f"TransportConnectError, reconenction initiated: {str(e)}.")

@@ -98,7 +98,9 @@ class SQLiteRecorder(Recorder):
                 await self._db.close()
             except sqlite3.Error as e:
                 raise RecorderCriticalError(str(e)) from e
-
+            finally:
+                self._db = None
+                
     async def record(self, msg: Any) -> None:
         if self._db is None:
             raise RecorderCriticalError("DB connection is not established.")
