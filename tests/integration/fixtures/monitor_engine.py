@@ -215,7 +215,8 @@ class MonitorEngine:
         
         self._usr_df_stat_cfg = value
         self.datafeed_stat_cfg = StatConfig(**self._usr_df_stat_cfg)
-
+        self.buffer_cfg["stat_config"] = self.datafeed_stat_cfg  
+        
     @property
     def buffer(self) -> Callable:
         return self._buffer
