@@ -228,7 +228,12 @@ class MonitorEngine:
         
     # ------- Engine functions (Monitor)
     # ==== Data Feed related tasks =====
-    async def _add_datafeed(self, in_stream_name: str, out_stream_name: str) -> None:       
+    async def _add_datafeed(self, in_stream_name: str, out_stream_name: str) -> None:
+        if self.state is not EngineState.RUNNING:
+            logger.warning(
+                "[Montor Engine] Invalid Operation. Engine has to be in RUNNING state before adding a datafeed."
+                )
+            return 
         # upon receiving a in_stream, we also activate add datafeed
 
         # check for names first
@@ -265,6 +270,12 @@ class MonitorEngine:
 
         
     async def _remove_datafeed(self, in_stream_name: str, out_stream_name: str) -> None:
+        if self.state is not EngineState.RUNNING:
+            logger.warning(
+                "[Montor Engine] Invalid Operation. Engine has to be in RUNNING state before removing a datafeed."
+                )
+            return 
+        
         if in_stream_name not in self.active_tracked_stream:
             logger.warning(f"{in_stream_name} is not being tracked.")
             return 
@@ -332,7 +343,7 @@ class MonitorEngine:
                 sts_res: dict[StatType, tuple[float,...]] = self.datafeeds[in_stream_name].get_stat_snapshot_batch()
                 packable: tuple[tuple[int, tuple[float,...]]] = tuple((stat_type.value, values) for stat_type, values in sts_res.items())
                 await self.channel.broadcast(packable, out_stream_name)
-                logger.debug(f"{out_stream_name}:{packable}")
+                logger.debug(f"[Monitor Engine] Send Stat Snapshot of {out_stream_name}:{packable}")
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -554,8 +565,8 @@ class MonitorEngine:
             await self.channel.connect()
             
             self._control_task = asyncio.create_task(self._control_loop())
-            
             self._state_mgr.transition_to(EngineState.READY)
+            self._notify_evt.set()   # kick the initial start() call
             
             while not self._terminate_evt.is_set():
                 # Main loop                    
