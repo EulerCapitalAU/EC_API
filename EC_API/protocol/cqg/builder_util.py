@@ -33,7 +33,7 @@ def assert_input_types(
         proto_attr, accepted, transform = spec[k]
 
         if v is None:
-            if not strict:
+            if not strict or isinstance(None, accepted):
                 continue
             else:
                 raise ValueError(f"Key {k} cannot be None.")
