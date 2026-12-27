@@ -10,7 +10,7 @@ import logging
 from tests.integration.fixtures.data_engine_cqg import DataEngineCQG
 
 async def main():
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.DEBUG)
 
     engine = DataEngineCQG(
         usr_cfg="tests/integration/demo/configs/demo_data_engine_cqg_cfg.toml",

@@ -13,7 +13,7 @@ from tests.integration.fixtures.monitor_engine import MonitorEngine
 
 
 async def main():
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.DEBUG)
 
     engine = MonitorEngine(
         channel_cfg_addr="tests/integration/demo/configs/demo_redis_channel_docker.toml",

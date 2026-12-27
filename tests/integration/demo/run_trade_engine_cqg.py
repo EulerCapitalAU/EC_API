@@ -3,7 +3,7 @@ import logging
 from tests.integration.fixtures.trade_engine_cqg import TradeEngineCQG
 
 async def main():
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.DEBUG)
 
     engine = TradeEngineCQG(
         usr_cfg = "tests/integration/demo/configs/demo_trade_engine_cqg_cfg.toml", 
