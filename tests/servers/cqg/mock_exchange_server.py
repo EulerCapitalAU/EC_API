@@ -227,7 +227,9 @@ class FakeExchangeServerCQG:
         
         while True:
             client_msg = await in_queue.get() # prefer get()/put() because server is in charge of responding
-                           
+                    
+            logger.debug(f"Data Server Client Msg:{client_msg}")
+
             if len(client_msg.market_data_subscriptions) > 0:
                 for mkt_data_sub in client_msg.market_data_subscriptions:
                     server_msg: ServerMsg = self.brain.market_data_subscription_handle(

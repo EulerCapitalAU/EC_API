@@ -1,5 +1,6 @@
 import asyncio
 from enum import Enum
+import functools
 from collections import defaultdict, deque
 from datetime import datetime
 import time
@@ -413,7 +414,9 @@ class FakeServerBrainCQG(ServerBrain):
             self._data_producers_registry[symbol_name] = asyncio.create_task(
                 self._symbol_data_producer_loop(contract_id)
                 )
-            
+            self._data_producers_registry[symbol_name].add_done_callback(
+                functools.partial(self.on_stream_task_done, symbol_name)
+                )
             # Spawn data consumer loops for trade matcher tasks to listen to 
             self._order_pool_registry[symbol_name] = deque()
             self._trade_matchers_registry[symbol_name] = asyncio.create_task(
@@ -549,7 +552,9 @@ class FakeServerBrainCQG(ServerBrain):
         # produce data, publish to the stream router
         try:
             symbol_name = self.symbol_registry.get_symbol_name(contract_id)
-            for tick in self.tape_registry[contract_id].replay():            
+            for tick in self.tape_registry[contract_id].replay():    
+                #logger.debug(f"contract_id: {contract_id}, tick:{tick}")
+                
                 await self.data_stream_router.publish(symbol_name, tick)    
                 await asyncio.sleep(self.wait_interval)
         except SymbolNotInRegistryError as e:
@@ -575,6 +580,7 @@ class FakeServerBrainCQG(ServerBrain):
                 parsed_tick: ServerMsg = self._parse_tick_to_server_msg(
                     contract_id, price, prev_price, scale
                     )
+                logger.debug(f"symbol_name:{symbol_name}: parsed_tick:{parsed_tick}")
                 await out_queue.put(parsed_tick)
                 prev_price = price
                 
@@ -624,7 +630,10 @@ class FakeServerBrainCQG(ServerBrain):
             ]
         
         server_msg = build_real_time_market_data_flexible_quotes(
-            ServerMsg(), contract_id, quote_params
+            ServerMsg(), contract_id, quote_params,
+            correct_price_scale = self.contract_metadata[
+                self.symbol_registry.get_symbol_name(contract_id)
+                ]["correct_price_scale"]
             )
         return server_msg
     
