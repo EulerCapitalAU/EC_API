@@ -410,6 +410,7 @@ async def ws_feed(websocket: WebSocket, symbol: str) -> None:
             snapshot = await channel.listen(stream_name)
             if snapshot is None:
                 continue
+            snapshot = {StatType(k): v for k, v in snapshot}
             bar = chart_parse(snapshot)
             bar['time'] = int(time.time())
             await websocket.send_json(bar)

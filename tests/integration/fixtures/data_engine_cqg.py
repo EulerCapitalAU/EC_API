@@ -83,15 +83,12 @@ class DataEngineController(Controller):
         # Format Check
         if len(out_stream_name.split(":")) !=3:
             raise ControllerInputError("Incorrect format for stream_name input.")
-            
-        sub_scope = out_stream_name.split(":")[0] 
-        symbol_name = out_stream_name.split(":")[-1]
-        
+                    
         # Add in_stream, add symbols
         await self._channel.add_out_stream(out_stream_name)
 
         if callback: # often an engine internal function
-            callback(symbol_name)
+            callback(out_stream_name)
 
     async def remove_out_stream(
             self, 
@@ -186,40 +183,51 @@ class DataEngineCQG:
             if self.state is not EngineState.RUNNING:
                 continue            
             try:
-                logger.info(f"{symbol_name} parsed_msg: {parsed_msg}")
+                logger.info(f"[Data Engine] {symbol_name} parsed_msg: {parsed_msg}")
                 await self.channel.broadcast(parsed_msg, out_stream_name)
             except ChannelBroadcastError:
-                logger.warning(f"broadcasterror_{symbol_name}")
-
+                logger.warning(f"[Data Engine] broadcast error_{symbol_name}")
                 pass # no logging, latency senstivie
 
     def _add_new_data_stream_task(self, out_stream_name: str) -> None:
         self._streaming_tasks[out_stream_name] = asyncio.create_task(
             self._initiate_ingestion_loop(out_stream_name)
         )
-        
+        logger.info(f"[Data Engine] New Data Stream Task Spawned: {out_stream_name}")
+
     def _remove_data_stream_task(self, out_stream_name: str) -> Optional[asyncio.Task]:
         task = self._streaming_tasks.pop(out_stream_name, None)
         if task is not None:
             task.cancel()
+        logger.info(f"New Data Stream Task Despawned: {out_stream_name}")
+
         return task
     
     async def _initiate_ingestion_loop(self, out_stream_name: str):
-        sub_scope, symbol_name = out_stream_name.split(":")
+        logger.debug(f"[Data Engine] Ingestion Loop: {out_stream_name}")
+        sub_scope = out_stream_name.split(":")[0]
+        symbol_name = out_stream_name.split(":")[-1]
         level = self.controller.SCOPE_MAP[sub_scope]
+        logger.debug(f"[Data Engine] Ingestion Loop: {sub_scope}, {symbol_name}, {level}")
         while not self._terminate_evt.is_set():
             await self.stream_and_post(out_stream_name, symbol_name, level)
-
+            await asyncio.sleep(5.0)
     # ------- Controls
     async def command_response(self, cmd: tuple[Any, ...]) -> None:
         match cmd[0]: # ("CMD:add_stream", "mkt_data:trade_tick:WTI")
             case "CMD:add_stream":
+                if self.state is not EngineState.RUNNING:
+                    logger.warning("[Data Engine] Cannot add stream %s: engine is not running.", cmd[1])
+                    
                 # Check if symbol_name is valid
+                logger.debug(f"[Data Engine] add_stream command: {cmd}")
                 await self.controller.add_out_stream(
                     cmd[1], callback = self._add_new_data_stream_task
                     )
-                logger.info(f"New Data Stream Task Spawned: {cmd[1]}")
             case "CMD:remove_stream":
+                if self.state is not EngineState.RUNNING:
+                    logger.warning("[Data Engine] Cannot remove stream %s: engine is not running.", cmd[1])
+
                 task = await self.controller.remove_out_stream(
                     cmd[1], callback = self._remove_data_stream_task)
                 if task is not None: 
@@ -227,7 +235,6 @@ class DataEngineCQG:
                         await task          # await ONLY here — to let CancelledError settle
                     except asyncio.CancelledError:
                         pass
-                logger.info(f"New Data Stream Task Despawned: {cmd[1]}")
 
             case "CMD:start_engine":
                 await self.request_start()
@@ -275,10 +282,12 @@ class DataEngineCQG:
         # During a freeze. order_info can come in but will be discarded so there
         # is no exection        
         self._state_mgr.transition_to(EngineState.FROZEN)
+        logger.info("[Data Engine] EngineState: FROZEN")
         return 
         
     async def _unfreeze(self) -> None:
         self._state_mgr.transition_to(EngineState.RUNNING)
+        logger.info("[Data Engine] EngineState: RUNNING")
         return
 
     # -------- Engine LifeCycle
@@ -345,6 +354,7 @@ class DataEngineCQG:
             setup_is_done = await self._setup()
             if setup_is_done:
                 self._state_mgr.transition_to(EngineState.RUNNING)
+                logger.info("[Data Engine] EngineState: RUNNING")
             else:
                 await self.request_stop()
                 return False
@@ -454,7 +464,8 @@ class DataEngineCQG:
             self._control_task = asyncio.create_task(self._control_loop())
             
             self._state_mgr.transition_to(EngineState.READY)
-            
+            logger.info("[Data Engine] EngineState: READY")
+
             while not self._terminate_evt.is_set():
                 # Main loop                    
                 await self._notify_evt.wait()
@@ -475,7 +486,8 @@ class DataEngineCQG:
                     if is_stopped:
                         self._state_mgr.transition_to(EngineState.READY)
                         logger.info("[Data Engine] Engine Stopped.")
-                                    
+                        logger.info("[Data Engine] EngineState: READY")
+
                 if self._freeze_evt.is_set() and self.state is EngineState.RUNNING:
                     await self._freeze()
                     logger.info("[Data Engine] Engine Frozen.")
@@ -492,6 +504,8 @@ class DataEngineCQG:
             if is_shutdown:
                 self._state_mgr.transition_to(EngineState.TERMINATED)
                 logger.info("[Data Engine] Engine Terminated.")
+                logger.info("[Data Engine] EngineState: TERMINATED")
+
 if __name__ == "__main__":
     engine = DataEngineCQG(
         usr_cfg = "test_cre", 

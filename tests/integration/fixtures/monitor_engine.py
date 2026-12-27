@@ -311,8 +311,10 @@ class MonitorEngine:
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                logger.error("[Monitor Engine] _recv_raw_tick_loop(%s): %s", 
-                             in_stream_name, e, exc_info=True)
+                logger.error(
+                    "[Monitor Engine] _recv_raw_tick_loop(%s): %s", 
+                    in_stream_name, e, exc_info=True
+                    )
                 
     async def _send_stat_snapshots_loop(
         self, 
@@ -327,14 +329,17 @@ class MonitorEngine:
 
             # pull and send            
             try:
-                sts_res = self.datafeeds[in_stream_name].get_stat_snapshot_batch()
-                await self.channel.broadcast(sts_res, out_stream_name)
-                
+                sts_res: dict[StatType, tuple[float,...]] = self.datafeeds[in_stream_name].get_stat_snapshot_batch()
+                packable: tuple[tuple[int, tuple[float,...]]] = tuple((stat_type.value, values) for stat_type, values in sts_res.items())
+                await self.channel.broadcast(packable, out_stream_name)
+                logger.debug(f"{out_stream_name}:{packable}")
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                logger.error("[Monitor Engine] _send_stat_snapshots_loop(%s): %s", 
-                             in_stream_name, e, exc_info=True)
+                logger.error(
+                    "[Monitor Engine] _send_stat_snapshots_loop(%s): %s", 
+                    in_stream_name, e, exc_info=True
+                    )
               
     
     # health info
