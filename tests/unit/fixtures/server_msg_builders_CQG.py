@@ -708,12 +708,14 @@ def make_quote(
     
 def build_real_time_market_data_flexible_quotes(
         server_msg: ServerMsg, contract_id: int,
-        quote_params: list[dict[str, Any]]
+        quote_params: list[dict[str, Any]],
+        correct_price_scale: float = 1.0
     ) -> ServerMsg:
     
     real_time_market_data = server_msg.real_time_market_data.add()
     real_time_market_data.contract_id = contract_id
     real_time_market_data.quotes.extend(make_quote(**q_param) for q_param in quote_params)
+    real_time_market_data.correct_price_scale = correct_price_scale
     return server_msg
 # -------
 
