@@ -109,7 +109,7 @@ def _parse_quotes(real_time_market_data: RealTimeMarketData) -> list[QuotesValue
                 contract_id,  # Q_CONTRACT_ID = 0
                 ele.type,  # Q_TYPE = 1
                 ele.quote_utc_time,  # Q_UTC_TIME = 2
-                ele.scaled_price*real_time_market_data.correct_price_scale,  # Q_SCALED_PRICE = 3
+                ele.scaled_price,  # Q_SCALED_PRICE = 3
                 ele.scaled_source_price,  # Q_SCALED_SOURCE_PRICE = 4
                 ele.price_yield,  # Q_PRICE_YIELD = 5
                 ele.volume.significand,  # Q_VOL_SIGNIFICAND = 6
