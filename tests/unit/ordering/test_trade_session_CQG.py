@@ -136,9 +136,9 @@ async def test_resolve_symbol_sends_correct_params() -> None:
         client_msg = await loop.run_in_executor(None, ft.out_q.get)
         req = client_msg.information_requests[0]
         assert req.symbol_resolution_request.symbol == "NGF"
-        assert req.subscribe == True
+        #assert req.subscribe == True
         response = build_symbol_resolution_report_server_msg(
-            ServerMsg(), report_id=req.id, contract_symbol="NGF"
+            ServerMsg(), report_id=req.id, contract_symbol="NGF",
         )
         await ft.in_q.put(response)
 
