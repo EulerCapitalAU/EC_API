@@ -4,7 +4,7 @@ seed = 1001
 start_s =  8167
 scale = 1.0
 mu = 0.0
-sigma = 0.00002
+sigma = 0.002
 
 [allowed_symbols.HOE]
 tape_type = "GBM"
@@ -12,7 +12,7 @@ seed = 1001
 start_s =  33693
 scale = 1.0
 mu = 0.0
-sigma = 0.00002
+sigma = 0.002
 
 [allowed_symbols.RBE]
 tape_type = "GBM"
@@ -20,7 +20,7 @@ seed = 1001
 start_s = 24813
 scale = 1.0
 mu = 0.0 
-sigma = 0.00002
+sigma = 0.002
 
 [allowed_symbols.QO]
 tape_type = "GBM"
@@ -28,7 +28,7 @@ seed = 1001
 start_s =  8987
 scale = 1.0
 mu = 0.0
-sigma = 0.00002
+sigma = 0.002
 
 [allowed_symbols.QP]
 tape_type = "GBM"
@@ -36,7 +36,7 @@ seed = 1001
 start_s =  101575 
 scale = 1.0
 mu = 0.0
-sigma = 0.00002
+sigma = 0.002
 
 [contract_metadata.CLE]
 contract_id = 101
