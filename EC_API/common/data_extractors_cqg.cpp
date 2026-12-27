@@ -8,6 +8,13 @@
 
 namespace py = pybind11;
 
+static inline Py_ssize_t seq_size(const PyObject* obj) {
+    return PyList_Check(obj) ? PyList_GET_SIZE(obj) : PyTuple_GET_SIZE(obj);
+}
+static inline PyObject* seq_get(const PyObject* obj, Py_ssize_t i) {
+    return PyList_Check(obj) ? PyList_GET_ITEM(obj, i) : PyTuple_GET_ITEM(obj, i);
+}
+
 double make_float(double significand, double exponent, int sign) {
     return (sign == 0 ? 1.0 : -1.0) * significand * pow(10, exponent);
 }
@@ -26,19 +33,19 @@ constexpr int idx(T field) {return static_cast<int>(field);}
 
 std::optional<TradeTick> extract_trade_tick_CQG(const PyObject* raw_tick) {    
     // max size check
-    if (PyTuple_GET_SIZE(raw_tick) <= QuoteCQG::Q_CORRECT_PRICE_SCALE) return std::nullopt;
+    if (seq_size(raw_tick) <= QuoteCQG::Q_CORRECT_PRICE_SCALE) return std::nullopt;
 
     // Quote type check
-    PyObject* q_type = PyTuple_GET_ITEM(raw_tick, QuoteCQG::Q_TYPE);
+    PyObject* q_type = seq_get(raw_tick, QuoteCQG::Q_TYPE);
     if (!PyLong_Check(q_type)) {return std::nullopt;}
     if (PyLong_AsLong(q_type)!=static_cast<int>(QuoteTypeCQG::Trade)) {return std::nullopt;}
     
     // C-style Extract (for speed) then calculate
-    PyObject* ts = PyTuple_GET_ITEM(raw_tick, QuoteCQG::Q_UTC_TIME);
-    PyObject* px = PyTuple_GET_ITEM(raw_tick, QuoteCQG::Q_SCALED_PRICE);
-    PyObject* scl = PyTuple_GET_ITEM(raw_tick, QuoteCQG::Q_CORRECT_PRICE_SCALE);
-    PyObject* v_sig = PyTuple_GET_ITEM(raw_tick, QuoteCQG::Q_VOL_SIGNIFICAND);
-    PyObject* v_exp = PyTuple_GET_ITEM(raw_tick, QuoteCQG::Q_VOL_EXPONENT);
+    PyObject* ts = seq_get(raw_tick, QuoteCQG::Q_UTC_TIME);
+    PyObject* px = seq_get(raw_tick, QuoteCQG::Q_SCALED_PRICE);
+    PyObject* scl = seq_get(raw_tick, QuoteCQG::Q_CORRECT_PRICE_SCALE);
+    PyObject* v_sig = seq_get(raw_tick, QuoteCQG::Q_VOL_SIGNIFICAND);
+    PyObject* v_exp = seq_get(raw_tick, QuoteCQG::Q_VOL_EXPONENT);
     
     if (!PyNumber_Check(ts) || !PyNumber_Check(px) || !PyNumber_Check(scl) || 
      !PyNumber_Check(v_sig) || !PyNumber_Check(v_exp)) {return std::nullopt;}

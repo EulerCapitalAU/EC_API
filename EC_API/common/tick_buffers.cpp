@@ -86,7 +86,7 @@ void SlidingWindowBuffer::on_tick(const py::object& parsed_rtmd) {
     Py_ssize_t n = PyList_GET_SIZE(data);
     for (Py_ssize_t i = 0; i < n; i++) {
         PyObject* raw_data_ptr = PyList_GET_ITEM(data, i);
-        if (!PyTuple_Check(raw_data_ptr)) continue;  //
+        if (!PyTuple_Check(raw_data_ptr) && !PyList_Check(raw_data_ptr)) continue;  //
         
         auto tick = extract_raw_tick(raw_data_ptr, policy_);
         
