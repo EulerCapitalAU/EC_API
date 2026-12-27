@@ -98,7 +98,7 @@ class DataFeed:
             return self.cpp_buffer.get_stat_snapshot(STAT_TYPE_MAP[stat_name])
         else: return
             
-    def get_stat_snapshot_batch(self) -> dict:
+    def get_stat_snapshot_batch(self) -> tuple | None:
         return self.cpp_buffer.get_stat_snapshot_batch()
     
     def push_stat_snapshot(self, stat_name: str) -> tuple | None:

@@ -40,12 +40,12 @@ std::optional<TradeTick> extract_trade_tick_CQG(const PyObject* raw_tick) {
     PyObject* v_sig = PyTuple_GET_ITEM(raw_tick, QuoteCQG::Q_VOL_SIGNIFICAND);
     PyObject* v_exp = PyTuple_GET_ITEM(raw_tick, QuoteCQG::Q_VOL_EXPONENT);
     
-    if (!PyFloat_Check(ts) || !PyFloat_Check(px) || !PyFloat_Check(scl) || 
-     !PyFloat_Check(v_sig) || !PyFloat_Check(v_exp)) {return std::nullopt;}
+    if (!PyNumber_Check(ts) || !PyNumber_Check(px) || !PyNumber_Check(scl) || 
+     !PyNumber_Check(v_sig) || !PyNumber_Check(v_exp)) {return std::nullopt;}
     
-    double timestamp = PyFloat_AS_DOUBLE(ts);
-    double price = PyFloat_AS_DOUBLE(px) * PyFloat_AS_DOUBLE(scl);
-    double volume = make_float(PyFloat_AS_DOUBLE(v_sig), PyFloat_AS_DOUBLE(v_exp), 0);
+    double timestamp = PyFloat_AsDouble(ts);
+    double price = PyFloat_AsDouble(px) * PyFloat_AsDouble(scl);
+    double volume = make_float(PyFloat_AsDouble(v_sig), PyFloat_AsDouble(v_exp), 0);
     
     return TradeTick{timestamp, price, volume};
 }
