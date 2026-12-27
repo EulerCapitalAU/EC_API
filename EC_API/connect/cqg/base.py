@@ -345,7 +345,7 @@ class ConnectCQG(Connect):
             try:
                 msg: ServerMsg = await self._transport.recv()
                 # print("[router_loop] msg", msg)
-
+                logger.debug(f"[router_loop()] server_msg: {msg}")
                 if not msg or not isinstance(msg, ServerMsg):
                     logger.warning("Invalid Message Type, msg: %s", msg)
                     continue
@@ -507,6 +507,8 @@ class ConnectCQG(Connect):
                 private_label=private_label,
                 **kwargs,
             )
+            logger.debug(f"[logon()] client_msg check: {client_msg}")
+
 
             msg_key = ("session", "logon_result", "single", 0)
             fut = self._msg_router.register_key(msg_key)
@@ -519,6 +521,8 @@ class ConnectCQG(Connect):
             if CONN_LOGON_RESCODE_CQG2INT.get(int_msg["result_code"]):
                 next_state = CONN_LOGON_RESCODE_CQG2INT[int_msg["result_code"]]
                 self._state_mgr.transition_to(next_state)
+                
+            logger.debug(f"[logon()] server_msg check: {server_msg}")
             return int_msg
 
     async def logoff(self) -> dict[str, Any] | None:
@@ -611,11 +615,14 @@ class ConnectCQG(Connect):
         with msg_io_error_handler(SymbolResolutionError, timeout_error=ConnectTimeOutError):
             rid = self.rid()
             msg = build_resolve_symbol_msg(symbol, rid)
+            logger.debug(f"[resolve_symbol()] client_msg check: {msg}")
 
             msg_key = ("info", "information_reports:symbol_resolution_report", "id", rid)
             fut = self._msg_router.register_key(msg_key)
             await self._transport.send(msg)
             server_msg = await asyncio.wait_for(fut, timeout=self._timeout)
+
+            logger.debug(f"[resolve_symbol()] server_msg check: {server_msg}")
 
             return parse_server_msg(server_msg, connect_parsers)
 

@@ -118,13 +118,12 @@ class MonitorDataCQG(Monitor):
         if self.state != ConnectionState.CONNECTED_LOGON:
             logger.warning(f"stream for Symbol: {symbol_name} failed. Account not logon.")
             return
-
         # ---- Symbol resolution and registration ----
         if symbol_name not in self._symbol_registry.sym_to_contract_ids.keys():
             try:
                 metadatas = await self.conn.resolve_symbol(symbol_name)
                 logger.debug(f"[monitor.stream()] Recieved Metadata {metadatas}")
-                print("[stream()] metadata", metadatas)
+                logger.debug(f"[stream()] metadata: {metadatas}")
                 for metadata in metadatas:
                     print(
                         "entry",
@@ -149,13 +148,13 @@ class MonitorDataCQG(Monitor):
                 return
 
         contract_id = self._symbol_registry.get_contract_ids(symbol_name)
-        print("[stream()] getting contract_id", contract_id)
+        #print("[stream()] getting contract_id", contract_id)
         # ---- Requesting Real-Time Data
         q = self._stream_router.subscribe(contract_id)
 
         try:
             rtd_server_msg = await self._realtime_data_request(contract_id, level)
-            print("[stream()] rtd_server_msg", rtd_server_msg)
+            logger.debug(f"[stream()] rtd_server_msg: {rtd_server_msg}")
         except MonitorDataRequestError:
             logger.warning(f"sub to market data of contract_id: {contract_id} failed.")
             self._stream_router.unsubscribe(contract_id, q)
