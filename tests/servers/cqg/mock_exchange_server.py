@@ -307,7 +307,8 @@ class FakeExchangeServerCQG:
                     # Trade Subscription route
                     if not is_trade_sub_unsub_msg(trade_sub) and\
                         is_trade_sub_sts_success(server_msg.trade_subscription_statuses[0]):
-                        trade_update_queue, trade_update_task = self.brain.spawn_trade_update_loop(conn, out_queue)
+                        if conn not in trade_update_registry:
+                            trade_update_queue, trade_update_task = self.brain.spawn_trade_update_loop(conn, out_queue)
                     
                         if trade_update_queue is not None and trade_update_task is not None:
                             trade_update_registry[conn] = trade_update_task

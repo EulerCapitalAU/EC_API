@@ -79,14 +79,23 @@ class TradeEngineController(Controller):
         
     async def _subscribe_and_resolve(self, sub_scope: str, symbol_name: str) -> None:
         try:
+            
             match self.SCOPE_MAP[sub_scope]:
                 case SubScope.ORDERS:
                     if not self._trade_session.has_orders_scope():
-                        next_sub_id = max(self._trade_session._active_trade_subs.keys(), default=0) + 1
-                        await self._trade_session.trade_subscription_request(next_sub_id, self.SCOPE_MAP[sub_scope])
+                        logger.debug("[Trade Engine] trade session has no order scope.")
 
+                        next_sub_id = max(self._trade_session._active_trade_subs.keys(), default=0) + 1
+                        await self._trade_session.trade_subscription_request(
+                            next_sub_id, self.SCOPE_MAP[sub_scope]
+                            )
+                        logger.debug("[Trade Engine] trade subscription request send.")
+                        
             if not self._trade_session.has_symbol(symbol_name):
+                logger.debug(f"[Trade Engine] trade session has no symbol {symbol_name}.")
+
                 await self._trade_session.resolve_symbol(symbol_name)
+                logger.debug(f"[Trade Engine] Symbol Resolution for {symbol_name} is done.")
 
         except (TradeSessionRequestError, TradeSessionTimeOutError) as e:
             raise ControllerInputError(
@@ -114,14 +123,16 @@ class TradeEngineController(Controller):
         symbol_name = in_stream_name.split(":")[-1]
         
         if not self.SCOPE_MAP.get(sub_scope):
+            logger.debug(f"{sub_scope} is an invalid sub_scope.")
             raise ControllerInputError(f"{sub_scope} is an invalid sub_scope.")
-
 
         # See if pre-trade risk para is present
         if not self._ptrc.has_symbol(symbol_name):
+            logger.debug(f"symbol_name: {symbol_name} is not in pre-trade risk check.")
             raise ControllerInputError(
                 f"symbol_name: {symbol_name} is not in pre-trade risk check."
                 )
+            
         if auto_sub:
             await self._subscribe_and_resolve(sub_scope, symbol_name)
             
@@ -161,6 +172,9 @@ class TradeEngineController(Controller):
         if auto_unsub:
             try:
                 await self._trade_session.unsubscribe_symbol(symbol_name)
+                logger.info(
+                    f"[Trade Engine] Symbol: {symbol_name} unsubscribed successfully."
+                    )
             except TradeSessionRequestError as e:
                 raise ControllerInputError(str(e))
                 
@@ -353,9 +367,11 @@ class TradeEngineCQG:
                 if self.state is not EngineState.RUNNING:
                     logger.warning("[Trade Engine] Cannot add stream %s: engine is not running.", cmd[1])
                 else:
+                    logger.debug(f"[Trade Engine] add_stream: {cmd}")
                     await self.controller.add_in_stream(
                         cmd[1], callback = self._add_send_task_to_map
                         )
+                    
             case "CMD:remove_stream":
                 if self.state is not EngineState.RUNNING:
                     logger.warning("[Trade Engine] Cannot remove stream %s: engine is not running.", cmd[1])

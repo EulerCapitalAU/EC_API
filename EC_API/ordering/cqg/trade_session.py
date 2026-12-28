@@ -301,13 +301,14 @@ class TradeSessionCQG:
 
             result = await self._conn.unsubscribe_symbol(symbol_name)
             self._symbol_registry.remove_symbol(symbol_name)
-
+            
             return result
         except (SymbolResolutionError, ConnectTimeOutError) as e:
             raise TradeSessionRequestError(str(e))
 
     async def trade_subscription_request(
-        self, sub_id: int, sub_scope: SubScope
+        self, sub_id: int, sub_scope: SubScope,
+        skip_orders_snapshot: bool = False
     ) -> tuple[list[dict], list[dict]] | None:
         if sub_id in self._active_trade_subs.keys():
             logger.warning("Sub_id: {sub_id} is already in-use.")
@@ -315,7 +316,8 @@ class TradeSessionCQG:
 
         with msg_io_error_handler(TradeSessionRequestError, timeout_error=TradeSessionTimeOutError):
             msg = build_trade_subscription_msg(
-                sub_id, subscribe=True, sub_scope=sub_scope, skip_orders_snapshot=False
+                sub_id, subscribe=True, sub_scope=sub_scope, 
+                skip_orders_snapshot= skip_orders_snapshot
             )
 
             # wait for three response, trade_sub_Status, snapshot, orderstatus
@@ -327,12 +329,16 @@ class TradeSessionCQG:
             await self._transport.send(msg)
 
             sub_status_msg = await asyncio.wait_for(fut_sub_status, timeout=self.timeout)
-            snapshot_msg = await asyncio.wait_for(fut_snapshot, timeout=self.timeout)
             parsed_sub_status = parse_server_msg(sub_status_msg, ordering_parsers)
-            parsed_snapshot = parse_server_msg(snapshot_msg, ordering_parsers)
 
-            if parsed_sub_status and parsed_sub_status[0].get("status_code") == TRADE_SUB_SUCCESS:
-                self._active_trade_subs.setdefault(sub_id, []).append(sub_scope)
+            if not (parsed_sub_status and parsed_sub_status[0].get("status_code") == TRADE_SUB_SUCCESS):
+                fut_snapshot.cancel()
+                return parsed_sub_status, None
+            
+            self._active_trade_subs.setdefault(sub_id, []).append(sub_scope)
+
+            snapshot_msg = await asyncio.wait_for(fut_snapshot, timeout=self.timeout)
+            parsed_snapshot = parse_server_msg(snapshot_msg, ordering_parsers)
             return parsed_sub_status, parsed_snapshot
 
     async def unsubscribe_trade_request(self, sub_id: int, sub_scope: SubScope) -> list[dict]:

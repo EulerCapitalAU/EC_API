@@ -660,11 +660,21 @@ class FakeServerBrainCQG(ServerBrain):
             else:
                 self._trade_subscriptions.get(conn, {}).pop(sub_id, None)
                     
-            return build_trade_subscription_statuses_server_msg(
+            server_msg = build_trade_subscription_statuses_server_msg(
                     ServerMsg(),
                     res = TradeSubSts.StatusCode.STATUS_CODE_SUCCESS,
                     sub_id = trade_sub.id
                 )
+            if not trade_sub.skip_orders_snapshot:
+                server_msg = build_trade_snapshot_completions_server_msg(
+                    server_msg, sub_id=trade_sub.id)
+            return server_msg      
+        
+        #return build_trade_subscription_statuses_server_msg(
+            #        ServerMsg(),
+            #        res = TradeSubSts.StatusCode.STATUS_CODE_SUCCESS,
+            #        sub_id = trade_sub.id
+            #    )
                 
         except (AccountNotFoundError, ConnectionNotFoundError, InvalidSessionStateOpError) as e:
              logger.warning(str(e))
@@ -1402,6 +1412,7 @@ class FakeServerBrainCQG(ServerBrain):
     
             server_msg = ServerMsg()
             for info_request in client_msg.information_requests:
+                
                 if not info_request.HasField("symbol_resolution_request"):
                     continue  # other request kinds not handled yet
     
@@ -1415,10 +1426,21 @@ class FakeServerBrainCQG(ServerBrain):
                         )
                     continue
     
+                if not info_request.HasField("subscribe"):
+                    # bare one-shot lookup — no subscription state change
+                    status = InfoRp.StatusCode.STATUS_CODE_SUCCESS
+                    self.session_token_registry[session_token]["resolved_contracts"][symbol] = metadata["contract_id"]
+                elif info_request.subscribe:
+                    status = InfoRp.StatusCode.STATUS_CODE_SUBSCRIBED
+                    self.session_token_registry[session_token]["resolved_contracts"][symbol] = metadata["contract_id"]
+                else:
+                    status = InfoRp.StatusCode.STATUS_CODE_DROPPED
+                    self.session_token_registry[session_token]["resolved_contracts"].pop(symbol, None)
+    
                 build_symbol_resolution_report_flexible_server_msg(
                     server_msg, report_id=info_request.id,
-                    res=InfoRp.StatusCode.STATUS_CODE_SUCCESS,
-                    contract_metadata_params=metadata,
+                    res=status,
+                    contract_metadata_params=metadata if status != InfoRp.StatusCode.STATUS_CODE_DROPPED else None,                    
                     )
     
                 self.session_token_registry[session_token]["resolved_contracts"][symbol] = metadata["contract_id"]

@@ -4,7 +4,7 @@
     <tbody>
       {% for i in range(max_rows) %}
         {% if i < trade_symbols|length %}
-        {% set bare = trade_symbols[i].split(":")[-1] %}
+        {% set bare = trade_symbols[i] %}
         <tr hx-get="/ui/select_trade_symbol?symbol={{ bare }}"
             hx-target="#display-trade .observe"
             hx-swap="innerHTML">
