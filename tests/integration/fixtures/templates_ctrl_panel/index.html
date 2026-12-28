@@ -142,9 +142,10 @@
 
     .status-dot {
       display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-      background: var(--danger); margin-right: 8px; flex-shrink: 0;
+      background: var(--good); margin-right: 8px; flex-shrink: 0;
     }
-    .status-dot.online { background: var(--good); }
+    //    .status-dot.online { background: var(--good); }
+    .status-dot.offline { background: var(--danger); }
 
     .page { display: none; flex-direction: column; gap: var(--gap); }
 
@@ -258,13 +259,13 @@
             <input name="symbols" placeholder="e.g. WTI,NATGAS" />
             <div class="row">
               <button class="btn-accent" type="submit" hx-post="/action/datafeeds/add"
-                hx-target="#feeds-list-data"
+                hx-target="#feeds-list-data" 
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Add</button>
               <button class="btn-accent" type="submit" hx-post="/action/datafeeds/remove"
-                hx-target="#feeds-list-data"
+                hx-target="#feeds-list-data" onclick="clearRemovedFeeds(this)"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Remove</button>
               <button class="btn-danger" type="submit" hx-post="/action/datafeeds/remove_all"
-                hx-target="#feeds-list-data"
+                hx-target="#feeds-list-data" onclick="clearRemovedFeeds(this)"
                 hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Remove All</button>
             </div>
           </form>
@@ -618,19 +619,19 @@ function getOrCreateFeed(symbol) {
 
 
     // --- TEMP: seed with fake bars so you can see the chart before the backend exists ---
-  let t = Math.floor(Date.now() / 1000) - 60 * 30;
-  let price = 70;
-  for (let i = 0; i < 30; i++) {
-    const open = price;
-    const close = open + (Math.random() - 0.5) * 2;
-    const high = Math.max(open, close) + Math.random();
-    const low = Math.min(open, close) - Math.random();
-    const volume = Math.floor(Math.random() * 1000) + 100;
-    feed.bars.push({ time: t, open, high, low, close });
-    feed.volume.push({ time: t, value: volume, color: close >= open ? '#4ade80' : '#f87171' });
-    price = close;
-    t += 60;
-  }
+  //let t = Math.floor(Date.now() / 1000) - 60 * 30;
+  //let price = 70;
+  //for (let i = 0; i < 30; i++) {
+  //  const open = price;
+  //  const close = open + (Math.random() - 0.5) * 2;
+  //  const high = Math.max(open, close) + Math.random();
+  //  const low = Math.min(open, close) - Math.random();
+  //  const volume = Math.floor(Math.random() * 1000) + 100;
+  //  feed.bars.push({ time: t, open, high, low, close });
+  //  feed.volume.push({ time: t, value: volume, color: close >= open ? '#4ade80' : '#f87171' });
+  //  price = close;
+  //  t += 60;
+  // }
   // --- end TEMP ---
 
 
@@ -663,6 +664,33 @@ function getOrCreateFeed(symbol) {
   return feed;
 }
 
+function clearFeed(symbol) {
+  const feed = feeds.get(symbol);
+  if (feed) {
+    if (feed.socket) feed.socket.close();
+    feeds.delete(symbol);
+  }
+  if (symbol === activeSymbol) {
+    if (candleSeries) candleSeries.setData([]);
+    if (volumeSeries) volumeSeries.setData([]);
+    if (activeStatRow) renderStatRow(activeStatRow, {}, null);
+    activeSymbol = null;
+  }
+}
+
+function clearRemovedFeeds(button) {
+  const removeAll = button.getAttribute('hx-post').endsWith('remove_all');
+  if (removeAll) {
+    Array.from(feeds.keys()).forEach(clearFeed);
+  } else {
+    const input = document.querySelector('input[name="symbols"]');
+    (input.value || '').split(',')
+      .map(s => s.trim().toUpperCase())
+      .filter(Boolean)
+      .forEach(s => clearFeed('mkt_data:trade_tick:' + s));
+  }
+}
+
 function subscribeToFeed(container, statRow) {
   const symbol = container.dataset.symbol;
   activeSymbol = symbol;
@@ -675,7 +703,7 @@ function subscribeToFeed(container, statRow) {
     layout: { background: { color: '#111827' }, textColor: '#e5e7eb' },
     grid: { vertLines: { color: '#1f2937' }, horzLines: { color: '#1f2937' } },
     rightPriceScale: { borderColor: '#1f2937' },
-    timeScale: { borderColor: '#1f2937' },
+    timeScale: { borderColor: '#1f2937', timeVisible: true, secondsVisible: true },
   });
 
   candleSeries = chart.addCandlestickSeries({
