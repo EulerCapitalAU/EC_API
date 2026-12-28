@@ -218,23 +218,22 @@ class DataEngineCQG:
             case "CMD:add_stream":
                 if self.state is not EngineState.RUNNING:
                     logger.warning("[Data Engine] Cannot add stream %s: engine is not running.", cmd[1])
-                    
-                # Check if symbol_name is valid
-                logger.debug(f"[Data Engine] add_stream command: {cmd}")
-                await self.controller.add_out_stream(
-                    cmd[1], callback = self._add_new_data_stream_task
-                    )
+                else:
+                    logger.debug(f"[Data Engine] add_stream command: {cmd}")
+                    await self.controller.add_out_stream(
+                        cmd[1], callback = self._add_new_data_stream_task
+                        )
             case "CMD:remove_stream":
                 if self.state is not EngineState.RUNNING:
                     logger.warning("[Data Engine] Cannot remove stream %s: engine is not running.", cmd[1])
-
-                task = await self.controller.remove_out_stream(
-                    cmd[1], callback = self._remove_data_stream_task)
-                if task is not None: 
-                    try:
-                        await task          # await ONLY here — to let CancelledError settle
-                    except asyncio.CancelledError:
-                        pass
+                else:
+                    task = await self.controller.remove_out_stream(
+                        cmd[1], callback = self._remove_data_stream_task)
+                    if task is not None: 
+                        try:
+                            await task          # await ONLY here — to let CancelledError settle
+                        except asyncio.CancelledError:
+                            pass
 
             case "CMD:start_engine":
                 await self.request_start()

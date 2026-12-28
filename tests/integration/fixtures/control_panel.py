@@ -295,7 +295,7 @@ def create_app(cfg_path: str) -> FastAPI:
 
     return app
 
-API_KEY = "" #os.getenv("CONTROL_API_KEY", "dev-secret")
+API_KEY = "" #os.getenv("CONTROL_API_KEY", "dev-secret") # Assume no password is needed
 
 def require_api_key(x_api_key: Optional[str] = Header(None)):
     if x_api_key != API_KEY:
@@ -374,25 +374,22 @@ async def select_monitor_feed(request: Request, symbol: str):
 
 
 # ------ Websocket Feeds -----
-def chart_parse(snapshot: dict) -> dict:
+def chart_parse(snapshot: tuple[tuple[int|float],...]) -> dict:
     bar: dict = {}
-
-    if StatType.OHLCV in snapshot:
-        open_, high, low, close, volume = snapshot[StatType.OHLCV]
-        bar.update(open=open_, high=high, low=low, close=close, volume=volume)
-
-    if StatType.VWAP in snapshot:
-        (vwap,) = snapshot[StatType.VWAP]
-        bar["vwap"] = vwap
-
-    if StatType.MEDIAN in snapshot:
-        (median,) = snapshot[StatType.MEDIAN]
-        bar["median"] = median
-
-    if StatType.MOMENT in snapshot:
-        mean, variance, skewness, kurtosis = snapshot[StatType.MOMENT]
-        bar.update(mean=mean, std=variance ** 0.5, skew=skewness, kurtosis=kurtosis)
-
+    for stat_value, values in snapshot:
+        stat_type = StatType(stat_value)
+        if stat_type == StatType.OHLCV:
+            open_, high, low, close, volume = values
+            bar.update(open=open_, high=high, low=low, close=close, volume=volume)
+        elif stat_type == StatType.VWAP:
+            (vwap,) = values
+            bar["vwap"] = vwap
+        elif stat_type == StatType.MEDIAN:
+            (median,) = values
+            bar["median"] = median
+        elif stat_type == StatType.MOMENT:
+            mean, variance, skewness, kurtosis = values
+            bar.update(mean=mean, std=variance ** 0.5, skew=skewness, kurtosis=kurtosis)
     return bar
 
 @router.websocket("/ws/feed/{symbol}")
@@ -410,9 +407,9 @@ async def ws_feed(websocket: WebSocket, symbol: str) -> None:
             snapshot = await channel.listen(stream_name)
             if snapshot is None:
                 continue
-            snapshot = {StatType(k): v for k, v in snapshot}
             bar = chart_parse(snapshot)
             bar['time'] = int(time.time())
+
             await websocket.send_json(bar)
     except (WebSocketDisconnect, ChannelListenError, ChannelMissingSettingError) as e:
         logger.warning(f"[ws_feed] closing feed for {symbol}: {e}")

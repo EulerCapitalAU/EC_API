@@ -162,7 +162,7 @@ class MonitorEngine:
         self._consumer_tasks: dict = dict() # for ingestion of data
         self._producer_tasks: dict = dict() # for publishing data
 
-        # ---- Datafeed setting ----
+        # ---- Datafeed Setting ----
         self._usr_df_stat_cfg: dict[str, bool] = {
             "cal_ohlcv": True,
             "cal_moment": False,
@@ -183,7 +183,10 @@ class MonitorEngine:
             "window": 10.0,
             "stat_config": self.datafeed_stat_cfg
             }
-        self.wait_time: float = 5.0
+        self.wait_time: float = 1.0
+        
+        # ---- CrossFeed Setting
+        
         # ---- Channel and Control----
         self.CTRL_STREAM: str = "CMD:MonitorEngine"
         self.controller: Controller = MonitorEngineController(self.channel)

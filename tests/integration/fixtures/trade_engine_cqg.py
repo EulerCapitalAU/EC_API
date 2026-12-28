@@ -350,17 +350,23 @@ class TradeEngineCQG:
     async def command_response(self, cmd: tuple[Any, ...]) -> None:
         match cmd[0]: # ("CMD:add_stream", "order_info:WTI")
             case "CMD:add_stream":
-                await self.controller.add_in_stream(
-                    cmd[1], callback = self._add_send_task_to_map
-                    )
+                if self.state is not EngineState.RUNNING:
+                    logger.warning("[Trade Engine] Cannot add stream %s: engine is not running.", cmd[1])
+                else:
+                    await self.controller.add_in_stream(
+                        cmd[1], callback = self._add_send_task_to_map
+                        )
             case "CMD:remove_stream":
-                task = await self.controller.remove_in_stream(
-                    cmd[1], callback = self._remove_task)
-                if task is not None: 
-                    try:
-                        await task          # await ONLY here — to let CancelledError settle
-                    except asyncio.CancelledError:
-                        pass
+                if self.state is not EngineState.RUNNING:
+                    logger.warning("[Trade Engine] Cannot remove stream %s: engine is not running.", cmd[1])
+                else:
+                    task = await self.controller.remove_in_stream(
+                        cmd[1], callback = self._remove_task)
+                    if task is not None: 
+                        try:
+                            await task          # await ONLY here — to let CancelledError settle
+                        except asyncio.CancelledError:
+                            pass
                     
             case "CMD:cancel_all_request":
                 await LiveOrderCQG(self.trade_session).send(
