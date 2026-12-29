@@ -16,6 +16,13 @@ from fastapi import (
 from EC_API.channel.base import Channel
 from EC_API.channel.redis import RedisChannel
 from EC_API.common.tick_buffers_ext import StatType
+from EC_API.ordering.enums import (
+    Side, Duration, ExecInstruction, OrderType, RequestType
+    )
+from EC_API.ordering.cqg.enums import (
+    DurationCQG, ExecInstructionCQG, OrderTypeCQG
+    )
+from EC_API.utility.base import resolve_enum
 from EC_API.exceptions import ChannelListenError, ChannelMissingSettingError
 from tests.integration.fixtures.engine_enums import EngineState
 
@@ -137,7 +144,15 @@ class ControlPanel:
         for feed in self.list_active_trade_symbols():
             await self._remove_trade_feed_trade_engine(feed)
         self.feeds_in_use_trade_engine.clear()
-
+        
+    
+    # ----
+    async def send_manual_order(self, request_type_value: str, request_details: dict) -> None:
+        await self.channel.broadcast(
+            ("CMD:manual_order_request", (request_type_value, request_details)),
+            self.CMD_CTRL_trade_engine
+        )
+        
     async def send_liquidateall_order(self, symbol_name: str) -> None:
         await self.channel.broadcast(
             ("CMD:liquidate_all_request", symbol_name), 
@@ -154,7 +169,8 @@ class ControlPanel:
             ("CMD:goflat_request", ""), 
             self.CMD_CTRL_trade_engine
             )
-        
+      
+    # ----
     async def start_trade_engine(self) -> None:
         await self.channel.broadcast(
             ("CMD:start_engine", ""), 
@@ -484,14 +500,89 @@ async def action_disable_all_tradefeeds_trade_engine(
     resp.headers["HX-Trigger"] = "feeds-changed"
     return resp
 
+# ---- manual order submission ---
 @router.post("/action/manual_order_request/submit", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
-async def action_manual_order_submission(
-    request: Request, symbols: str = Form(""),
+async def action_manual_order_new_order_submission(
+    request: Request, 
+    request_type: str = Form(...),       # always present
+    # new_order fields
+    symbol_name: str = Form(""),
+    side: str = Form(""),
+    qty: int | None = Form(None),
+    order_type: str = Form(""),
+    duration: str = Form(""),
+    exec_instructions: str = Form(""),
+    # modify_order / cancel_order / activate_order fields
+    order_id: str = Form(""),
+    # shared by new_order + modify_order, conditional on order_type
+    limit_price: float | None = Form(None),
+    stop_price: float | None = Form(None),    
     control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
-    ...
-    # !!! WIP
     
+    try:
+        request_details = {}
+        req_type = request_type.upper()
+        match req_type:
+            case "NEW_ORDER": 
+                if "order_info:orders:"+symbol_name not in control_panel.list_active_trade_symbols():
+                    logger.warning(
+                        "f[Control Panel] {symbol_name} is not in the registered trade feed. Abort manual order."
+                        )
+                    return
+                
+                request_details = {
+                    "symbol_name": symbol_name,
+                    "cl_order_id": "manual_cl_order_id_", # later amend a request_id str in trade engine
+                    "order_type": order_type,
+                    "duration": duration,
+                    "side": side,
+                    "qty": qty,
+                    "is_manual": True,
+                    #"scale_factor": # To be filled in Trade engine
+                    "limit_price": limit_price if limit_price is not None else None,
+                    "stop_price": stop_price if stop_price is not None else None,
+                    "exec_instructions": exec_instructions if exec_instructions != "" else None
+                    }
+                
+            case "MODIFY_ORDER":
+                # !!! check order_id, implement later
+                request_details = {
+                    "order_id": order_id,
+                    #"orig_cl_order_id": # to be filled in trade engine
+                    "cl_order_id": "manual_cl_order_id_",
+                     #"scale_factor":  # to be filled in trade engine
+                    "qty": qty if qty is not None else None,
+                    "limit_price": limit_price if limit_price is not None else None,
+                    "stop_price": stop_price if stop_price is not None else None,
+                    "duration": duration if duration is not None else None
+    
+                    }
+            
+            case "CANCEL_ORDER":
+                request_details = {
+                    "order_id": order_id,
+                    #"orig_cl_order_id": # to be filled in trade engine
+                    "cl_order_id": "manual_cl_order_id_",                
+                    }            
+                
+            case "ACTIVATE_ORDER": 
+                request_details = {
+                    "order_id": order_id,
+                     #"orig_cl_order_id": # to be filled in trade engine
+                    "cl_order_id": "manual_cl_order_id_"
+                    }
+                
+            case _:
+                logger.warning("[Control Panel] Invalid request_type: {request_type}.")
+                return 
+    
+        await control_panel.send_manual_order(request_type, request_details)
+        logger.info(f"[Control Panel] Manual order of {request_type} sent!")
+    except ValueError:
+        logger.warning("[Control Panel] Failed to contruct request_details")
+# ---- ----------------------- ---
+
 @router.post("/action/cmd/start_trade_engine", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_start_trade_engine(
     request: Request, control_panel: ControlPanel = Depends(get_control_panel)
