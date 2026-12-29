@@ -107,6 +107,9 @@ def parse_information_report(
     for report in information_reports:
         # walk and get types
         info_subtype_name = walk_fields(report, selector, max_depth=1)
+        if not info_subtype_name:
+            res.append({"id": report.id, "status_code": report.status_code})
+            continue
         for name in info_subtype_name:
             p_rp = metadata_parsers[name](report)
             p_rp["id"] = report.id
