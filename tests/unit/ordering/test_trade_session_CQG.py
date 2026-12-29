@@ -3,6 +3,7 @@ import pytest
 import logging
 from datetime import datetime, timezone
 from EC_API.ext.WebAPI.trade_routing_2_pb2 import TradeSubscriptionStatus as TrdSubStatus
+from EC_API.ext.WebAPI.webapi_2_pb2 import InformationReport as InfoRp
 from EC_API.ext.WebAPI.webapi_2_pb2 import ServerMsg
 from EC_API.connect.cqg.base import ConnectCQG
 from EC_API.connect.enums import ConnectionState
@@ -16,7 +17,8 @@ from tests.unit.fixtures.server_msg_builders_CQG import (
     build_trade_snapshot_completions_server_msg,
     build_real_time_market_data_server_msg,
     build_historical_orders_report_server_msg,
-    build_symbol_resolution_report_server_msg
+    build_symbol_resolution_report_server_msg,
+    build_bare_inforamtion_report_server_msg
     )
 from EC_API.exceptions import (
     TradeSessionRequestError, 
@@ -159,8 +161,8 @@ async def test_unsub_symbol_success() -> None:
     conn.start()
 
     rid = conn._rid + 1
-    response = build_symbol_resolution_report_server_msg(
-        ServerMsg(), report_id=rid, contract_symbol="CLE", cotract_id=3
+    response = build_bare_inforamtion_report_server_msg(
+        ServerMsg(), report_id=rid, res = InfoRp.StatusCode.STATUS_CODE_DROPPED
     )
 
     result, _ = await asyncio.gather(
@@ -170,7 +172,7 @@ async def test_unsub_symbol_success() -> None:
 
     assert result is not None
     assert len(result) == 1
-    assert result[0]["contract_metadata"]["contract_symbol"] == "CLE"
+    assert result[0]["status_code"] == InfoRp.StatusCode.STATUS_CODE_DROPPED
     await conn.stop()
 
 
@@ -201,8 +203,9 @@ async def test_unsub_symbol_sends_subscribe_false() -> None:
         req = client_msg.information_requests[0]
         assert req.symbol_resolution_request.symbol == "CLE"
         assert req.subscribe == False
-        response = build_symbol_resolution_report_server_msg(
-            ServerMsg(), report_id=req.id, contract_symbol="CLE"
+        
+        response = build_bare_inforamtion_report_server_msg(
+            ServerMsg(), report_id=req.id, res = InfoRp.StatusCode.STATUS_CODE_DROPPED
         )
         await ft.in_q.put(response)
 

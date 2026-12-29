@@ -179,7 +179,7 @@ def test_parse_information_report_no_subtype_returns_empty_list() -> None:
     report.id = 99
     report.status_code = InformationReport.StatusCode.STATUS_CODE_NOT_FOUND
     res = parse_server_msg(msg, connect_parsers)
-    assert res == []
+    assert res == [{'id': 99, 'status_code': InformationReport.StatusCode.STATUS_CODE_NOT_FOUND}]
     
 # ---- Test Raises 
     

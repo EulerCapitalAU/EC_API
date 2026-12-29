@@ -9,13 +9,15 @@ import asyncio
 import pytest
 import logging
 from EC_API.ext.WebAPI.webapi_2_pb2 import ServerMsg
+from EC_API.ext.WebAPI.webapi_2_pb2 import InformationReport as InfoRp
 from EC_API.connect.cqg.base import ConnectCQG
 from EC_API.connect.enums import ConnectionState
 from EC_API.monitor.cqg.realtime_data import MonitorDataCQG
 from EC_API.utility.symbol_registry import SymbolRegistry
 from EC_API.exceptions import ConnectEnterError
 from tests.unit.fixtures.server_msg_builders_CQG import (
-    build_symbol_resolution_report_server_msg
+    build_symbol_resolution_report_server_msg,
+    build_bare_inforamtion_report_server_msg
     )
 from tests.unit.fixtures.proxy_clients import FakeTransport, FakeCQGClient
 from tests.unit.fixtures.dummy_server_CQG import FakeDataServerCQG
@@ -117,8 +119,8 @@ async def test_context_manager_automatic_cleanup_upon_exit_success() -> None:
             req = client_msg.information_requests[0]
             assert req.subscribe == False
             symbol = req.symbol_resolution_request.symbol   # use whatever came in
-            response = build_symbol_resolution_report_server_msg(
-                ServerMsg(), report_id=req.id, contract_symbol=symbol
+            response = build_bare_inforamtion_report_server_msg(
+                ServerMsg(), report_id=req.id, res = InfoRp.StatusCode.STATUS_CODE_DROPPED
             )
             await ft.in_q.put(response)
     

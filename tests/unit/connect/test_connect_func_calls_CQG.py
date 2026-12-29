@@ -23,7 +23,8 @@ from tests.unit.fixtures.server_msg_builders_CQG import (
     build_logged_off_server_msg,
     build_restore_or_join_session_result_server_msg,
     build_pong_server_msg,
-    build_symbol_resolution_report_server_msg
+    build_symbol_resolution_report_server_msg,
+    build_bare_inforamtion_report_server_msg
 )
 
 def make_conn() -> tuple[ConnectCQG, FakeTransport]:
@@ -378,18 +379,16 @@ async def test_unsub_symbol_success() -> None:
     conn.start()
 
     rid = conn._rid + 1
-    response = build_symbol_resolution_report_server_msg(
-        ServerMsg(), report_id=rid, contract_symbol="CLE", cotract_id=3
+    response = build_bare_inforamtion_report_server_msg(
+        ServerMsg(), report_id=rid, res = InfoRp.StatusCode.STATUS_CODE_DROPPED
     )
 
     result, _ = await asyncio.gather(
         conn.unsubscribe_symbol("CLE"),
         _inject_after_send(ft, response),
     )
-
     assert result is not None
     assert len(result) == 1
-    assert result[0]["contract_metadata"]["contract_symbol"] == "CLE"
 
 
 @pytest.mark.asyncio
@@ -413,8 +412,8 @@ async def test_unsub_symbol_sends_subscribe_false() -> None:
         req = client_msg.information_requests[0]
         assert req.symbol_resolution_request.symbol == "CLE"
         assert req.subscribe == False
-        response = build_symbol_resolution_report_server_msg(
-            ServerMsg(), report_id=req.id, contract_symbol="CLE"
+        response = build_bare_inforamtion_report_server_msg(
+            ServerMsg(), report_id=req.id, res = InfoRp.StatusCode.STATUS_CODE_DROPPED
         )
         await ft.in_q.put(response)
 
