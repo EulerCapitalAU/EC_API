@@ -228,6 +228,8 @@ class FakeExchangeServerCQG:
         while True:
             client_msg = await in_queue.get() # prefer get()/put() because server is in charge of responding
                     
+            # Silent Ignore all invalid message type
+
             logger.debug(f"Data Server Client Msg:{client_msg}")
 
             if len(client_msg.market_data_subscriptions) > 0:
@@ -295,6 +297,8 @@ class FakeExchangeServerCQG:
         ) -> None:
         while True:
             client_msg = await in_queue.get()
+            
+            # Silent Ignore all invalid message type
             
             if len(client_msg.trade_subscriptions)>0: # trade sub handling        
                 for trade_sub in client_msg.trade_subscriptions:
