@@ -119,7 +119,7 @@ class ConnectCQG(Connect):
         # ---- Event Loop ----
         self._loop = asyncio.get_running_loop()
         self._router_task: Optional[asyncio.Task] = None
-        self._timeout: float | int = 0.2  # make make this a ping based decision
+        self._timeout: float | int = 0.3  # make make this a ping based decision
 
         # ---- async events ----
         self._stop_evt: asyncio.Event = asyncio.Event()
@@ -630,7 +630,7 @@ class ConnectCQG(Connect):
         with msg_io_error_handler(SymbolResolutionError, timeout_error=ConnectTimeOutError):
             rid = self.rid()
             msg = build_resolve_symbol_msg(symbol, rid, subscribe=False)
-            msg_key = ("info", "information_reports:symbol_resolution_report", "id", rid)
+            msg_key = ("info", "information_reports", "id", rid)
             fut = self._msg_router.register_key(msg_key)
             await self._transport.send(msg)
             server_msg = await asyncio.wait_for(fut, timeout=self._timeout)
