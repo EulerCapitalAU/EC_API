@@ -139,3 +139,11 @@ def load_pkl(filename: str):  # test function
     print("File:{} is loaded.".format(filename))
     output.close()
     return my_pkl
+
+def resolve_enum(name: str, enum_classes:list):
+    for clss in enum_classes:
+        if name in clss.__members__:
+            return clss[name]
+    raise ValueError(
+        f"{name!r} is not a valid option for {[c.__name__ for c in enum_classes]}"
+        )
