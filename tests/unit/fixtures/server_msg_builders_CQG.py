@@ -143,7 +143,17 @@ def build_pong_generic_server_msg(
 # account_risk_parameters_report
 # order_status_report
 # ---------
+def build_bare_inforamtion_report_server_msg(
+        server_msg: ServerMsg, 
+        res: InfoRp.StatusCode = InfoRp.StatusCode.STATUS_CODE_SUCCESS, 
+        report_id: int = 1
+    ) -> ServerMsg:
+    information_report = server_msg.information_reports.add()
+    information_report.id = report_id
+    information_report.status_code = res
+    return server_msg
 
+# ---------
 _CONTRACT_METADATA_SPEC: dict[str, type | tuple[type, ...]] = {
     "contract_id": int,
     "contract_symbol": str,
