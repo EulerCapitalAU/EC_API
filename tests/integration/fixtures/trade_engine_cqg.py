@@ -383,7 +383,12 @@ class TradeEngineCQG:
                             await task          # await ONLY here — to let CancelledError settle
                         except asyncio.CancelledError:
                             pass
-                    
+            case "CMD:goflat_request":
+                await LiveOrderCQG(self.trade_session).send(
+                    request_type = RequestType.GOFLAT_ORDER, 
+                    request_details = {
+                        "when_utc_timestamp": datetime.now(timezone.utc),
+                        })   
             case "CMD:cancel_all_request":
                 await LiveOrderCQG(self.trade_session).send(
                     request_type = RequestType.CANCELALL_ORDER, 
@@ -391,13 +396,13 @@ class TradeEngineCQG:
                         "cl_order_id": "cancel_all_req",
                         "when_utc_timestamp": datetime.now(timezone.utc),
                         })
-            case "CMD:goflat_request":
+            case "CMD:liquidate_all_request":
                 await LiveOrderCQG(self.trade_session).send(
-                    request_type = RequestType.GOFLAT_ORDER, 
+                    request_type = RequestType.LIQUIDATEALL_ORDER, 
                     request_details = {
-                        "when_utc_timestamp": datetime.now(timezone.utc),
-                        })   
-                
+                        "symbol_name": cmd[1],
+                        })
+
             case "CMD:start_engine":
                 await self.request_start()
             case "CMD:stop_engine":

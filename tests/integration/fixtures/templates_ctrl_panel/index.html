@@ -359,6 +359,12 @@
             <button class="btn-danger" hx-post="/action/cmd/cancelall" hx-target="#flash"
               hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Cancel All</button>
           </div>
+          
+          <form class="row">
+            <input name="symbol_name" placeholder="optional, e.g. WTI — blank = all" />
+            <button class="btn-danger" type="submit" hx-post="/action/cmd/liquidateall" hx-target="#flash"
+              hx-headers='js:{"X-API-Key": document.getElementById("apiKey").value}'>Liquidate All</button>
+          </form>
           <div id="flash"></div>
         </div>
          <!-- Trade Subscription and symbol resolution --> 

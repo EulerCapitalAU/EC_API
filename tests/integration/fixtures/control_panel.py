@@ -129,7 +129,19 @@ class ControlPanel:
         self.feeds_in_use_trade_engine.remove(stream_name)
 
         await self._remove_trade_feed_trade_engine(stream_name)
-      
+        
+    async def disable_all_tradefeeds_trade_engine(self, symbol:str) -> None: 
+        for feed in self.list_active_trade_symbols():
+            await self._remove_trade_feed_trade_engine(feed)
+
+        self.feeds_in_use_trade_engine.clear()
+
+        
+    async def send_liquidateall_order(self, symbol_name: str) -> None:
+        await self.channel.broadcast(
+            ("CMD:liquidate_all_request", symbol_name), 
+            self.CMD_CTRL_trade_engine
+            )
     async def send_cancelall_order(self) -> None:
         await self.channel.broadcast(
             ("CMD:cancel_all_request", ""), 
@@ -448,10 +460,21 @@ async def action_disable_tradefeeds_trade_engine(
     control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
     for s in [x.strip().upper() for x in symbols.split(",") if x.strip()]:
-        if s not in control_panel.list_active_trade_symbols():
-            # Add to in-memory database 
+        if s in control_panel.list_active_trade_symbols():
             await control_panel.disable_tradefeeds_trade_engine(s)
     return await _trades_partial(request, control_panel)
+
+@router.post("/action/tradefeeds/disable_all", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def action_disable_all_tradefeeds_trade_engine(
+    request: Request, symbols: str = Form(""),
+    control_panel: ControlPanel = Depends(get_control_panel)
+    ) -> None:
+    
+    await control_panel.disable_tradefeeds_trade_engine()
+
+    resp = await _feeds_partial(request, control_panel)
+    resp.headers["HX-Trigger"] = "feeds-changed"
+    return resp
 
 @router.post("/action/manual_order_request/submit", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_manual_order_submission(
@@ -459,6 +482,7 @@ async def action_manual_order_submission(
     control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
     ...
+    # !!! WIP
     
 @router.post("/action/cmd/start_trade_engine", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_start_trade_engine(
@@ -510,6 +534,23 @@ async def action_cancelall(
         request: Request, control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
     await control_panel.send_cancelall_order()
+
+    return templates.TemplateResponse(request, "partials/flash.html", {"msg": "CancelAll sent"})
+
+
+@router.post("/action/cmd/liquidateall", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+async def action_liquidateall(
+        request: Request, symbols: str = Form(""),
+        control_panel: ControlPanel = Depends(get_control_panel)
+    ) -> None:
+    
+    sym_list = [stream_name.split(":")[-1] 
+                for stream_name in control_panel.list_active_trade_symbols()]
+    
+    for s in [x.strip().upper() for x in symbols.split(",") if x.strip()]:
+        
+        if s in sym_list: 
+            await control_panel.send_liquidateall_order(s)
 
     return templates.TemplateResponse(request, "partials/flash.html", {"msg": "CancelAll sent"})
 
@@ -662,30 +703,7 @@ async def action_shutdown_monitor_engine(
     ) -> None:
     await control_panel.shutdown_monitor_engine()
 
-
-# =============================================================================
-# 
-# def write_snapshot(path: str, data: dict) -> None:
-#     data["updated_at"] = time.time()
-#     dir_ = os.path.dirname(path)
-#     fd, tmp_path = tempfile.mkstemp(dir=dir_)
-#     try:
-#         with os.fdopen(fd, "w") as f:
-#             json.dump(data, f)
-#         os.replace(tmp_path, path)   # atomic rename, same filesystem
-#     except Exception:
-#         os.unlink(tmp_path)
-#         raise
-# 
-# def read_snapshot(path: str, max_age_secs: float) -> dict | None:
-#     with open(path) as f:
-#         data = json.load(f)
-#     if time.time() - data["updated_at"] > max_age_secs:
-#         return None  # stale — writer may be dead
-#     return data
-# =============================================================================
-
-
+# -------------------------------------------------------------
 if __name__ == "__main__":
     app = create_app(cfg_path="tests/integration/fixtures/test_redis_channel.toml")
     uvicorn.run(app, host="0.0.0.0", port=8080)
