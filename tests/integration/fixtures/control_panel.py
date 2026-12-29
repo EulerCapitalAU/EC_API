@@ -17,6 +17,7 @@ from EC_API.channel.base import Channel
 from EC_API.channel.redis import RedisChannel
 from EC_API.common.tick_buffers_ext import StatType
 from EC_API.exceptions import ChannelListenError, ChannelMissingSettingError
+from tests.integration.fixtures.engine_enums import EngineState
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,11 @@ class ControlPanel:
         self.CMD_CTRL_trade_engine: str = "CMD:TradeEngineCQG"
         self.CMD_CTRL_data_engine: str = "CMD:DataEngineCQG"
         self.CMD_CTRL_monitor_engine: str = "CMD:MonitorEngine"
+        
+        # ------ Engine states ----
+        self.data_engine_cqg_state: EngineState = None #!!! to be filled later
+        self.trade_engine_cqg_state: EngineState = None
+        self.monitor_engine_cqg_state: EngineState = None
         
     async def start(self):
         await self.channel.connect()
@@ -120,23 +126,18 @@ class ControlPanel:
     async def enable_tradefeeds_trade_engine(self, symbol: str) -> None: 
         stream_name = "order_info:orders:"+symbol
         self.feeds_in_use_trade_engine.add(stream_name)
-        
         await self._add_trade_feed_trade_engine(stream_name) 
 
-        
     async def disable_tradefeeds_trade_engine(self, symbol:str) -> None: 
         stream_name = "order_info:orders:"+symbol
         self.feeds_in_use_trade_engine.remove(stream_name)
-
         await self._remove_trade_feed_trade_engine(stream_name)
         
-    async def disable_all_tradefeeds_trade_engine(self, symbol:str) -> None: 
+    async def disable_all_tradefeeds_trade_engine(self) -> None: 
         for feed in self.list_active_trade_symbols():
             await self._remove_trade_feed_trade_engine(feed)
-
         self.feeds_in_use_trade_engine.clear()
 
-        
     async def send_liquidateall_order(self, symbol_name: str) -> None:
         await self.channel.broadcast(
             ("CMD:liquidate_all_request", symbol_name), 
@@ -446,9 +447,11 @@ async def action_enable_tradefeeds_trade_engine(
     request: Request, symbols: str = Form(""),
     control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
-    
+    # if control_panel.trade_engine_cqg_state is not EngineState.RUNNING:
+    #    logger.warning("Cannot add trade feed. Trade Engine is not Running.")
+
     for s in [x.strip().upper() for x in symbols.split(",") if x.strip()]:
-        if s not in control_panel.list_active_trade_symbols():
+        if "order_info:orders:"+s not in control_panel.list_active_trade_symbols():
             # Add to in-memory database 
             await control_panel.enable_tradefeeds_trade_engine(s)
     return await _trades_partial(request, control_panel)
@@ -459,18 +462,23 @@ async def action_disable_tradefeeds_trade_engine(
     request: Request, symbols: str = Form(""),
     control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
+    # if control_panel.trade_engine_cqg_state is not EngineState.RUNNING:
+    #    logger.warning("Cannot remove trade feed. Trade Engine is not Running.")
+
     for s in [x.strip().upper() for x in symbols.split(",") if x.strip()]:
-        if s in control_panel.list_active_trade_symbols():
+        if "order_info:orders:" + s in control_panel.list_active_trade_symbols():
             await control_panel.disable_tradefeeds_trade_engine(s)
     return await _trades_partial(request, control_panel)
 
 @router.post("/action/tradefeeds/disable_all", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
 async def action_disable_all_tradefeeds_trade_engine(
-    request: Request, symbols: str = Form(""),
+    request: Request, 
     control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
+    # if control_panel.trade_engine_cqg_state is not EngineState.RUNNING:
+    #    logger.warning("Cannot remove trade feed. Trade Engine is not Running.")
     
-    await control_panel.disable_tradefeeds_trade_engine()
+    await control_panel.disable_all_tradefeeds_trade_engine()
 
     resp = await _feeds_partial(request, control_panel)
     resp.headers["HX-Trigger"] = "feeds-changed"
@@ -543,16 +551,18 @@ async def action_liquidateall(
         request: Request, symbols: str = Form(""),
         control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
-    
+        
     sym_list = [stream_name.split(":")[-1] 
                 for stream_name in control_panel.list_active_trade_symbols()]
     
+    sent_sym = []
     for s in [x.strip().upper() for x in symbols.split(",") if x.strip()]:
-        
         if s in sym_list: 
             await control_panel.send_liquidateall_order(s)
-
-    return templates.TemplateResponse(request, "partials/flash.html", {"msg": "CancelAll sent"})
+            sent_sym.append(s)
+            
+    msg = f"LiquidateAll sent: {', '.join(sent_sym)}" if sent_sym else "Nothing sent — no matching symbols"
+    return templates.TemplateResponse(request, "partials/flash.html", {"msg": msg})
 
 # ----- Data Engine -----
 @router.post("/action/cmd/start_data_engine", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
@@ -593,12 +603,18 @@ async def action_datafeeds_add(
         request: Request, symbols: str = Form(""),
         control_panel: ControlPanel = Depends(get_control_panel)
     ):
+    # if control_panel.data_engine_cqg_state is not EngineState.RUNNING:
+    #    logger.warning("Cannot add new data feed. Data Engine is not Running.")
+    
+    # if control_panel.monitor_engine_state is not EngineState.RUNNING:
+    #    logger.warning("Cannot add new data feed. Monitor Engine is not Running.")
+
     # add both datafeed for monitor engine, and stream in data engine
     
     # Add symbols to in-process memory
     for s in [x.strip().upper() for x in symbols.split(",") if x.strip()]:
         # Check if the symbol is already in the list, if so, do nothing
-        if s not in control_panel.list_active_datafeeds():
+        if "mkt_data:trade_tick:"+s not in control_panel.list_active_datafeeds():
             # Add to in-memory database 
             await control_panel.add_datafeed(s)
             
@@ -612,6 +628,13 @@ async def action_datafeeds_remove(
         request: Request, symbols: str = Form(""),
         control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
+    
+    # if control_panel.data_engine_cqg_state is not EngineState.RUNNING:
+    #    logger.warning("Cannot remove data feed. Data Engine is not Running.")
+    
+    # if control_panel.monitor_engine_state is not EngineState.RUNNING:
+    #    logger.warning("Cannot remove data feed. Monitor Engine is not Running.")
+
     # remove both datafeed for monitor engine, and stream in data engine
 
     for s in [x.strip().upper() for x in symbols.split(",") if x.strip()]:
@@ -620,8 +643,8 @@ async def action_datafeeds_remove(
         #if s in control_panel.list_active_datafeeds():
         #    print(f"'{s}' is currently in used. ")
         #    raise HTTPException(400, f"'{s} is currently in used.")
-
-        await control_panel.remove_datafeed(s)
+        if "mkt_data:trade_tick:"+s in control_panel.list_active_datafeeds():
+            await control_panel.remove_datafeed(s)
         
     resp = await _feeds_partial(request, control_panel)
     resp.headers["HX-Trigger"] = "feeds-changed"
@@ -631,7 +654,12 @@ async def action_datafeeds_remove(
 async def action_datafeeds_remove_all(
         request: Request, control_panel: ControlPanel = Depends(get_control_panel)
     ) -> None:
+    # if control_panel.data_engine_cqg_state is not EngineState.RUNNING:
+    #    logger.warning("Cannot remove data feed. Data Engine is not Running.")
     
+    # if control_panel.monitor_engine_state is not EngineState.RUNNING:
+    #    logger.warning("Cannot remove data feed. Monitor Engine is not Running.")
+
     # Check if there are strategies currently using these symbols'        
     #if len(control_panel.list_active_datafeeds()) != 0:
     #    raise HTTPException(400, "Some Data Feeds are still in-use.")
