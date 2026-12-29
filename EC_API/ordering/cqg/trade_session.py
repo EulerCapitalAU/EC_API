@@ -39,7 +39,8 @@ from EC_API.exceptions import (
     SymbolResolutionError,
     TransportConnectError,
     RecorderCriticalError,
-    FailRegisterError
+    FailRegisterError,
+    MissingOrderIDError
 )
 from EC_API._typing import (
     OrderStatusTypeCQG,
@@ -101,7 +102,8 @@ class TradeSessionCQG:
         # Logging event pairing
         self.cl_to_chain: dict[ClOrderId, ChainOrderId] = dict()
         self.active_order_ids_by_chain: dict[ChainOrderId, tuple[OrderId, int]] = dict()
-
+        self.chain_by_order_id: dict[OrderId, ChainOrderId] = dict()
+        
         # --- Containers ---
         self._pending_chain_q: list[tuple[ChainOrderId, asyncio.Queue]] = list()
 
@@ -170,6 +172,25 @@ class TradeSessionCQG:
 
     def get_account_summay(self) -> AccountSummaryTypeCQG | None:
         return self.latest_account_summaries.get(self._conn._account_id)
+    
+    def get_latest_order_info_by_order_id(
+            self, order_id: OrderId
+        ) -> tuple[ClOrderId, ContractMetaDataType]:
+        chain_order_id = self.chain_by_order_id.get(order_id)
+        if chain_order_id is None:
+            raise MissingOrderIDError(f"Order ID: {order_id} not found.")
+    
+        current_order_id, _ = self.active_order_ids_by_chain.get(chain_order_id, (None, None))
+        if current_order_id != order_id:
+            raise MissingOrderIDError(f"Order ID: {order_id} is stale — order has since changed.")
+    
+        order = self.latest_order_state_by_chain[chain_order_id].get("order")
+        if order is None:
+            raise MissingOrderIDError(f"Order ID: {order_id} has no cached order detail.")
+    
+        symbol_name = self._symbol_registry.get_symbol_name(order["contract_id"])
+        metadata = self._symbol_registry.get_metadata(symbol_name)
+        return order["cl_order_id"], metadata
 
     # --- status tracker
     async def _tracker_loop(self):
@@ -204,6 +225,8 @@ class TradeSessionCQG:
                             if cl_order_id:
                                 self.cl_to_chain[cl_order_id] = chain_order_id
                             self.latest_order_state_by_chain[chain_order_id] = p_ord_sts
+                    
+                            self.chain_by_order_id[p_ord_sts["order_id"]] = chain_order_id
                             self.active_order_ids_by_chain[chain_order_id] = (
                                 p_ord_sts["order_id"],
                                 p_ord_sts["status_utc_timestamp"].ToMilliseconds(),
