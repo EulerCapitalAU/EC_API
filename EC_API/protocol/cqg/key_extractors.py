@@ -87,7 +87,13 @@ def extract_info_keys(msg: ServerMsg, msg_type: str) -> Sequence[RouterKey]:
             if fd.name == "id" and not fd.is_repeated:
                 yield (fd.name, val, fd.is_repeated, False)
 
-    outs = walk_fields(msg, selector, max_depth=1)
+    outs: list[KeyHit] = walk_fields(msg, selector, max_depth=1)
+    
+    id_hits = [h for h in outs if h[0] == "id"]
+    has_subtype = any(h[0] in TARGET for h in outs)
+    
+    if len(id_hits) == 1 and not has_subtype:
+        return [("info", "information_reports", "id", id_hits[0][1])]
 
     res = []
     request_id = None
