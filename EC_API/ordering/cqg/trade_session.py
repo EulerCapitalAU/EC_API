@@ -300,7 +300,7 @@ class TradeSessionCQG:
                 raise SymbolNotInRegistryError(f"Symbol: {symbol_name} is not in the registry.")
 
             result = await self._conn.unsubscribe_symbol(symbol_name)
-            self._symbol_registry.remove_symbol(symbol_name)
+            self._symbol_registry.deregister(symbol_name)
             
             return result
         except (SymbolResolutionError, ConnectTimeOutError) as e:
