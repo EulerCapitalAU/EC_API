@@ -13,7 +13,13 @@ from EC_API.connect.cqg.base import ConnectCQG
 from EC_API.ordering.trade_session import TradeSession
 from EC_API.ordering.cqg.trade_session import TradeSessionCQG
 from EC_API.ordering.cqg.live_order import LiveOrderCQG
-from EC_API.ordering.enums import RequestType, SubScope
+from EC_API.ordering.enums import (
+    SubScope,
+    Side, Duration, ExecInstruction, OrderType, RequestType
+    )
+from EC_API.ordering.cqg.enums import (
+    DurationCQG, ExecInstructionCQG, OrderTypeCQG
+    )
 from EC_API.payload.base import Payload, ExecutePayload
 from EC_API.payload.safety import PreTradeRiskCheck
 from EC_API.recorders.base import SQLSchemaTable, Recorder
@@ -24,6 +30,7 @@ from EC_API.protocol.cqg.recorder_util import (
     account_summary_to_row_default,
     ORD_STS_COLS, POS_STS_COLS, ACC_SUMM_COLS
     )
+from EC_API.utility.base import resolve_enum
 from EC_API.utility.state_mgr import StateMgr
 from EC_API.exceptions import (
     ConnectRequestError,
@@ -383,6 +390,49 @@ class TradeEngineCQG:
                             await task          # await ONLY here — to let CancelledError settle
                         except asyncio.CancelledError:
                             pass
+                        
+            # ----- Order Requests -----
+            case "CMD:manual_order_request":
+                # ("CMD:manual_order_request", (request_type_value, request_details))
+                request_type_value, request_details = cmd[1]
+                request_details["cl_order_id"] += str(self.trade_session.rid())
+                
+                if "symbol_name" in request_details.keys(): # assume to be new order
+                    request_details["scale_factor"] = 1/self.trade_session._symbol_registry.get_metadata(
+                        request_details["symbol_name"]
+                        )["correct_price_scale"]
+                    
+                # handle modify/cancel/activate orders
+                if RequestType[request_type_value] == RequestType.MODIFY_ORDER:
+                    # order_id -> chain_order_id -> contract_id -> symbol_name ->contract_metadata
+                    orig_cl_order_id, metadata = self.trade_session.get_latest_order_info_by_order_id(
+                        request_details['order_id']
+                        )
+                    request_details["orig_cl_order_id"] = orig_cl_order_id
+                    request_details["scale_factor"] = 1 / metadata["correct_price_scale"]
+                    
+                elif RequestType[request_type_value] in (
+                        RequestType.CANCEL_ORDER, RequestType.ACTIVATE_ORDER
+                    ):
+                    orig_cl_order_id, _ = self.trade_session.get_latest_order_info_by_order_id(
+                        request_details["order_id"]
+                    )
+                    request_details["orig_cl_order_id"] = orig_cl_order_id
+                    
+                if "side" in request_details:
+                    request_details["side"] = Side[request_details["side"]]
+                if "order_type" in request_details:
+                    request_details["order_type"] = resolve_enum(request_details["order_type"], [OrderType, OrderTypeCQG])
+                if "duration" in request_details:
+                    request_details["duration"] = resolve_enum(request_details["duration"], [Duration, DurationCQG])
+                if request_details.get("exec_instructions") is not None:
+                    request_details["exec_instructions"] = resolve_enum(request_details["exec_instructions"], [ExecInstruction, ExecInstructionCQG])
+                    
+                await LiveOrderCQG(self.trade_session).send(
+                    request_type = RequestType[request_type_value],
+                    request_details = request_details
+                    )
+                
             case "CMD:goflat_request":
                 await LiveOrderCQG(self.trade_session).send(
                     request_type = RequestType.GOFLAT_ORDER, 
@@ -402,7 +452,8 @@ class TradeEngineCQG:
                     request_details = {
                         "symbol_name": cmd[1],
                         })
-
+                
+            # ----- Engine Lifecycle -----
             case "CMD:start_engine":
                 await self.request_start()
             case "CMD:stop_engine":

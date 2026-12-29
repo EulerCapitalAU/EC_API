@@ -392,10 +392,10 @@
           <h2> Manual Order Request [Order SubScope]</h2>
             <form class="col" id="manual-order-form" hx-post="/action/manual_order_request/submit" hx-target="#status-bar-msg">
               <select name="order_request_type">
-                <option value="new_order">New Order</option>
-                <option value="modify_order">Modify Order</option>
-                <option value="cancel_order">Cancel Order</option>
-                <option value="activate_order">Activate Order</option>
+                <option value="NEW_ORDER">New Order</option>
+                <option value="MODIFY_ORDER">Modify Order</option>
+                <option value="CANCEL_ORDER">Cancel Order</option>
+                <option value="ACTIVATE_ORDER">Activate Order</option>
               </select>
             
               <input name="symbol_name" placeholder="Symbol" data-show-for="new_order" />
