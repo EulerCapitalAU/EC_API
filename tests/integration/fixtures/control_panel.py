@@ -577,7 +577,7 @@ async def action_manual_order_new_order_submission(
                 logger.warning("[Control Panel] Invalid request_type: {request_type}.")
                 return 
     
-        await control_panel.send_manual_order(request_type, request_details)
+        await control_panel.send_manual_order(req_type, request_details)
         logger.info(f"[Control Panel] Manual order of {request_type} sent!")
     except ValueError:
         logger.warning("[Control Panel] Failed to contruct request_details")
