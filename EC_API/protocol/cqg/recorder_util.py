@@ -14,6 +14,7 @@ from EC_API.exceptions import (
     SymbolNotInRegistryError
     )
 
+
 ORD_STS_COLS = (
     # ---- order statuses fields
     ("account_id", "INTEGER", "NOT NULL"),
@@ -71,10 +72,25 @@ def flatten_order_status(
         )
     except SymbolNotInRegistryError:
         symbol_name = None
-
+    
     row_msg = dict(msg)
     row_msg.pop("order", None)
     row_msg.update(order_sub)
+    
+    from EC_API.ordering.cqg.enum_mapping import (
+        OrderType_MAP_CQG2INT, Duration_MAP_CQG2INT, Side_MAP_CQG2INT
+    )
+
+    # turn enum type into str (TEXT)
+    if row_msg.get("status") is not None:
+        row_msg["status"] = row_msg["status"].name
+    if row_msg.get("order_type") is not None:
+        row_msg["order_type"] = OrderType_MAP_CQG2INT[row_msg["order_type"]].name
+    if row_msg.get("duration") is not None:
+        row_msg["duration"] = Duration_MAP_CQG2INT[row_msg["duration"]].name
+    if row_msg.get("side") is not None:
+        row_msg["side"] = Side_MAP_CQG2INT[row_msg["side"]].name
+    
     if row_msg.get("qty") is not None:
         row_msg["qty"] = int(row_msg["qty"])
     for ts_field in ("status_utc_timestamp", "submission_utc_timestamp"):
