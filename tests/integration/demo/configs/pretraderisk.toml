@@ -11,52 +11,47 @@ QO      = "QO_GENERIC"
 QP      = "QP_GENERIC"
 
 [global_limits]
-qty_min = 2
-qty_max = 10
+qty_min = 1
+qty_max = 100
 
 [symbol_limits.Asset_A]
-qty_max         = 11
-price_max       = 201.0
-price_min       = 51.0
-stop_price_max  = 211.0
-stop_price_min  = 101.0
+qty_max         = 50
+price_max       = 150.0
+price_min       = 50.0
+stop_price_max  = 160.0
+stop_price_min  = 40.0
 
 [symbol_limits.CL_GENERIC]
-qty_max         = 12
-price_max       = 202.0
-price_min       = 52.0
-stop_price_max  = 212.0
-stop_price_min  = 102.0
-duration_max    = 10
+qty_max         = 50
+price_max       = 150.0
+price_min       = 50.0
+stop_price_max  = 200.0
+stop_price_min  = 30.0
 
 [symbol_limits.HO_GENERIC]
-qty_max         = 12
-price_max       = 202.0
-price_min       = 52.0
-stop_price_max  = 212.0
-stop_price_min  = 102.0
-duration_max    = 10
+qty_max         = 50
+price_max       = 10.0
+price_min       = 1.0
+stop_price_max  = 0.5
+stop_price_min  = 12.0
 
 [symbol_limits.RB_GENERIC]
-qty_max         = 12
-price_max       = 202.0
-price_min       = 52.0
-stop_price_max  = 212.0
-stop_price_min  = 102.0
-duration_max    = 10
+qty_max         = 50
+price_max       = 10.0
+price_min       = 1.0
+stop_price_max  = 0.5
+stop_price_min  = 12.0
 
 [symbol_limits.QO_GENERIC]
-qty_max         = 12
-price_max       = 202.0
-price_min       = 52.0
-stop_price_max  = 212.0
-stop_price_min  = 102.0
-duration_max    = 10
+qty_max         = 50
+price_max       = 150.0
+price_min       = 50.0
+stop_price_max  = 200.0
+stop_price_min  = 30.0
 
 [symbol_limits.QP_GENERIC]
-qty_max         = 12
-price_max       = 202.0
-price_min       = 52.0
-stop_price_max  = 212.0
-stop_price_min  = 102.0
-duration_max    = 10
+qty_max         = 50
+price_max       = 1200.0
+price_min       = 500.0
+stop_price_max  = 1300.0
+stop_price_min  = 400.0
