@@ -272,7 +272,7 @@ class FakeServerBrainCQG(ServerBrain):
         self._chain_order_registry: dict[str, list[str]] = defaultdict(list) # chain_order_id -> [order_id, ...]
         self._order_registry: dict[str, str, dict[str, Any]] = defaultdict(dict) # order_id -> order_record
         self._account_order_registry: dict[str, set[str]] = defaultdict(set) # accoount_id -> set(order_id)
-        self._account_position_registry: dict[str, dict[str, int]] = defaultdict(dict) # account_id -> {symbol_name: qty}
+        self._account_position_registry: dict[str, dict[str, int]] =  defaultdict(lambda: defaultdict(int)) # account_id -> {symbol_name: qty}
         
         self._order_pool_registry: dict[str, deque[tuple[Hashable, str, dict[str, Any]]]] = defaultdict(deque) # symbol_name:\->queue[(conn, symbol_name, client_msg)]
         
@@ -772,6 +772,7 @@ class FakeServerBrainCQG(ServerBrain):
                 
                 for _ in range(n):
                     conn, symbol_name, order_record = order_queue.pop()
+                    logger.debug(f"new order_record in the matcher loop: {order_record}")
                     if order_record["tombstone"]:
                         # Delete tombstoned entries from the order pool
                         cancel_result_msg = self._ack(conn,
@@ -794,10 +795,11 @@ class FakeServerBrainCQG(ServerBrain):
                                 conn, order_record, cur_tick
                                 )
                             await self.trade_stream_router.publish(conn, trade_result_msg)
-                            logger.debug(f"[Mock Exchange] trade_result_msg: {trade_result_msg}")
+                            logger.debug(f"[Mock Exchange] filled trade_result_msg: {trade_result_msg}")
 
                     else: # reinsert back into the waiting queue
                         order_queue.appendleft(order_record)
+                        logger.debug(f"Not match, reinsert order_record: {order_record}")
                         
         except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
             logger.warning(str(e))
@@ -814,7 +816,7 @@ class FakeServerBrainCQG(ServerBrain):
                     if cur_tick < order_record["scaled_limit_price"]:
                         return False
 
-            case  Order.OrderType.ORDER_TYPE_STP:
+            case Order.OrderType.ORDER_TYPE_STP:
                 if order_record["side"] == Order.Side.SIDE_BUY:
                     if cur_tick < order_record["scaled_stop_price"]:
                         return False
