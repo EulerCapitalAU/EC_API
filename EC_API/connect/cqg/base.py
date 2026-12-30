@@ -382,16 +382,29 @@ class ConnectCQG(Connect):
                             await self._exec_stream_router.publish(ord_sts.chain_order_id, msg)
                             # one-shot future resolution — silent no-op if nobody registered
 
-                            for key in [
-                                (
-                                    "order_confirm",
-                                    "order_statuses",
-                                    "cl_order_id",
-                                    ord_sts.order.cl_order_id,
-                                ),
-                                ("order_confirm", "order_statuses", "order_id", ord_sts.order_id),
-                                # ('order_confirm', 'order_statuses', 'chain_order_id', ord_sts.chain_order_id)
-                            ]:
+                            #for key in [
+                            #    (
+                            #        "order_confirm",
+                            #        "order_statuses",
+                            #        "cl_order_id",
+                            #        ord_sts.order.cl_order_id,
+                            #    ),
+                            #    ("order_confirm", "order_statuses", "order_id", ord_sts.order_id),
+                            #    # ('order_confirm', 'order_statuses', 'chain_order_id', ord_sts.chain_order_id)
+                            #]:
+                            #    self._msg_router.on_message(key, msg)
+                            cl_order_ids = {t.cl_order_id for t in ord_sts.transaction_statuses if t.cl_order_id}
+                            if ord_sts.HasField("order") and ord_sts.order.cl_order_id:
+                                cl_order_ids.add(ord_sts.order.cl_order_id)
+                            
+                            keys = [("order_confirm", "order_statuses", "order_id", ord_sts.order_id)]
+                            keys += [("order_confirm", "order_statuses", "cl_order_id", cl_id) for cl_id in cl_order_ids]
+                            
+                            for key in keys:
+                                # register multiple keys because we do not know what
+                                # order_type ahead of time, and each type has a different
+                                # key structure (cl_order_id, order_id, etc.)
+                                # Failure to find the futrue using a key is no-op, thus safe
                                 self._msg_router.on_message(key, msg)
 
                     if is_position_statuses_stream(top_unique_field):
