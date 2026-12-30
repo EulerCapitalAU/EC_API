@@ -408,24 +408,39 @@ def build_order_server_msg(
         cl_order_id: str = "cl_order_id_1",
         account_id: int = 123466,
         contract_id: int = 0,
-        side: int = Ord.Side.SIDE_BUY,
         order_type: int = Ord.OrderType.ORDER_TYPE_LMT,
+        side: int | None = Ord.Side.SIDE_BUY,
         duration: int = Ord.Duration.DURATION_GTC,
-        qty: int = 2,
-        scaled_limit_price: int = 150,
-        is_manual: bool = False,
+        qty: int | None = 2,
+        scaled_limit_price: int| None = 150,
+        scaled_stop_price: int | None = 100,
+        is_manual: bool | None = False,
     ) -> Ord: #utility function to build Order, not called directly to make server_msg
     order = Ord()
     order.account_id = account_id
     order.contract_id = contract_id
     order.cl_order_id = cl_order_id
-    order.side = side
     order.order_type = order_type
     order.duration = duration
-    order.qty.significand = qty
-    order.qty.exponent = 0
-    order.scaled_limit_price = scaled_limit_price
-    order.is_manual = is_manual
+
+    if side is not None:
+        order.side = side
+        
+    if qty is not None:
+        qty_s, qty_e =  to_significand_sint64_exponent_sint32(qty)
+
+        order.qty.significand = qty_s
+        order.qty.exponent = qty_e
+        
+    if scaled_limit_price is not None:
+        order.scaled_limit_price = scaled_limit_price
+        
+    if scaled_stop_price is not None:
+        order.scaled_stop_price = scaled_stop_price
+        
+    if is_manual is not None:
+        order.is_manual = is_manual
+     
     order.when_utc_timestamp.FromDatetime(datetime.now())
     return order
 
@@ -519,8 +534,11 @@ def build_position_statuses_server_msg(
         open_positions = position_statuses.open_positions.add()
         open_positions.id = 2
         open_positions.price_correct = 101
-        open_positions.qty.significand = qty
-        open_positions.qty.exponent = 0
+        
+        qty_s, qty_e =  to_significand_sint64_exponent_sint32(qty)
+    
+        open_positions.qty.significand = qty_s
+        open_positions.qty.exponent = qty_e
         open_positions.trade_date = int(datetime.now().timestamp())
         open_positions.statement_date = int(datetime.now().timestamp())
         open_positions.is_aggregated = True
@@ -612,9 +630,11 @@ def build_order_statuses_flexible_server_msg(
         order_id: str,
         chain_order_id: str,
         fill_cnt: int,
+        account_id: str,
         scaled_avg_fill_price: int | None,
         qty: int | None,
-        transaction_params: list[dict[str,Any]]
+        transaction_params: list[dict[str,Any]],
+        order: Ord | None = None
     )-> ServerMsg:
     order_statuses = server_msg.order_statuses.add()
     
@@ -626,20 +646,26 @@ def build_order_statuses_flexible_server_msg(
     order_statuses.status = TRANSACTION_TO_ORDER_STATUS[transaction_params[-1]["status"]]
     order_statuses.order_id = order_id
     order_statuses.chain_order_id = chain_order_id
+    order_statuses.account_id = account_id
     order_statuses.status_utc_timestamp.FromDatetime(datetime.now())
     order_statuses.submission_utc_timestamp.FromDatetime(datetime.now())
     order_statuses.fill_cnt = fill_cnt
     
-    if scaled_avg_fill_price is not None:
-        order_statuses.scaled_avg_fill_price = scaled_avg_fill_price
-        order_statuses.avg_fill_price_correct = scaled_avg_fill_price #delibrately being wrong here without a scale
-  
+    #if scaled_avg_fill_price is not None:
+    #    order_statuses.scaled_avg_fill_price = scaled_avg_fill_price
+    #    order_statuses.avg_fill_price_correct = scaled_avg_fill_price #delibrately being wrong here without a scale
+    order_statuses.scaled_avg_fill_price = scaled_avg_fill_price if scaled_avg_fill_price is not None else 0
+    order_statuses.avg_fill_price_correct = scaled_avg_fill_price if scaled_avg_fill_price is not None else 0
+    
     if qty is not None:
         qty_s, qty_e =  to_significand_sint64_exponent_sint32(qty)
     
         order_statuses.fill_qty.significand = qty_s
         order_statuses.fill_qty.exponent = qty_e
     
+    # ---
+    if order is not None:
+        order_statuses.order.CopyFrom(order)
     # ----
     order_statuses.entered_by_user = "user_A"
     order_statuses.first_statement_date = int(datetime.now().timestamp())
@@ -665,14 +691,15 @@ def make_transaction_statuses(
         transaction_status.fill_qty.significand = qty_s
         transaction_status.fill_qty.exponent = qty_e
         
-        
-        transaction_status.scaled_fill_price = para["scaled_fill_price"]
+        if para.get("scaled_fill_price") is not None:
+            transaction_status.scaled_fill_price = para["scaled_fill_price"]
         
         if para.get("orig_cl_order_id"):
             transaction_status.orig_cl_order_id = para["orig_cl_order_id"]
 
         res.append(transaction_status)
     return res
+
 
 ### ---- Market Data ----
 # (1) market_data_subscription_statuses (v)
