@@ -98,6 +98,10 @@ OrderStatus_MAP_CQG2INT = {
     OrdStatusCQG.Status.TRADE_BROKEN: OrderStatus.ERROR,
 }
 
+OrderType_MAP_CQG2INT = {v: k for k, v in OrderType_MAP_INT2CQG.items()}
+Duration_MAP_CQG2INT = {v: k for k, v in Duration_MAP_INT2CQG.items()}
+Side_MAP_CQG2INT = {v: k for k, v in Side_MAP_INT2CQG.items()}
+
 # =============================================================================
 # # CQG → Internal (in ordering/cqg/mapping.py or similar)
 # CQG2INTERNAL_STATUS_MAP = {
