@@ -69,6 +69,7 @@ from tests.unit.fixtures.server_msg_builders_CQG import (
     build_order_request_acks_server_msg,
     build_go_flat_statuses_server_msg,
     build_order_statuses_flexible_server_msg,
+    build_order_server_msg,
     build_position_statuses_server_msg,
     build_account_summary_statuses_server_msg
     )
@@ -793,6 +794,7 @@ class FakeServerBrainCQG(ServerBrain):
                                 conn, order_record, cur_tick
                                 )
                             await self.trade_stream_router.publish(conn, trade_result_msg)
+                            logger.debug(f"[Mock Exchange] trade_result_msg: {trade_result_msg}")
 
                     else: # reinsert back into the waiting queue
                         order_queue.appendleft(order_record)
@@ -846,7 +848,7 @@ class FakeServerBrainCQG(ServerBrain):
             "trans_id": self._latest_trans_id_int,
             "trans_utc_timestamp": order_record.get("trans_utc_timestamp") \
                 if order_record.get("trans_utc_timestamp") is not None \
-                    else int(datetime.now().timestamp()),
+                    else datetime.now(),
             "cl_order_id": order_record["cl_order_id"],
             "fill_qty": 0,
              "scaled_fill_price": None} 
@@ -856,15 +858,30 @@ class FakeServerBrainCQG(ServerBrain):
         order_sub_ids = self._sub_ids_for_scope(
             conn, order_record["account_id"], TradeSub.SubscriptionScope.SUBSCRIPTION_SCOPE_ORDERS
         )
+        
+        order_stub = build_order_server_msg(
+            cl_order_id=order_record["cl_order_id"],
+            account_id=order_record["account_id"],
+            contract_id=order_record["contract_id"],
+            side=order_record.get("side"),
+            order_type=order_record["order_type"],
+            duration=order_record["duration"],
+            qty=order_record.get("qty"),
+            scaled_limit_price=order_record.get("scaled_limit_price"),
+            scaled_stop_price=order_record.get("scaled_stop_price"),
+            ) if event_type == TransactionStatus.Status.ACK_PLACE else None
+        
         return build_order_statuses_flexible_server_msg(
             ServerMsg(),
             sub_ids = order_sub_ids,
             order_id = order_record["order_id"],
             chain_order_id = chain_order_id,
+            account_id = order_record["account_id"],
             fill_cnt = 0,
             scaled_avg_fill_price = None,
             qty = None,
-            transaction_params = transaction_params
+            transaction_params = transaction_params,
+            order = order_stub
         )
     
     def _reject(
@@ -902,7 +919,7 @@ class FakeServerBrainCQG(ServerBrain):
                     "trans_id": self._latest_trans_id_int,
                     "trans_utc_timestamp": order_record.get("trans_utc_timestamp") \
                         if order_record.get("trans_utc_timestamp") is not None \
-                            else int(datetime.now().timestamp()),
+                            else datetime.now(),
                     "cl_order_id": order_record["cl_order_id"],
                     "fill_qty": order_record["qty"],
                      "scaled_fill_price": price
@@ -929,13 +946,14 @@ class FakeServerBrainCQG(ServerBrain):
                 order_sub_ids = self._sub_ids_for_scope(
                     conn, order_record["account_id"], TradeSub.SubscriptionScope.SUBSCRIPTION_SCOPE_ORDERS
                 )
-
+                
                 # Package and build the server Msg for Order Statuses
                 trade_result = build_order_statuses_flexible_server_msg(
                     ServerMsg(),
                     sub_ids = order_sub_ids,
                     order_id = order_record["order_id"],
                     chain_order_id = chain_order_id,
+                    account_id = order_record["account_id"],
                     fill_cnt = 1,
                     scaled_avg_fill_price = price,
                     qty = abs(order_record['qty']),
@@ -964,6 +982,7 @@ class FakeServerBrainCQG(ServerBrain):
                         account_id=account_id,
                         purchasing_power=1_000_000,  # dummy, no real tracking yet
                     )
+                logger.debug(f"filled trade_result:{trade_result}")
             return trade_result
         except UnknownOrderParaError as e:
             logger.warning(str(e))
@@ -1022,7 +1041,7 @@ class FakeServerBrainCQG(ServerBrain):
                 "trans_id": self._latest_trans_id_int,
                 "trans_utc_timestamp": order_record.get("trans_utc_timestamp") \
                     if order_record.get("trans_utc_timestamp") is not None \
-                        else int(datetime.now().timestamp()),
+                        else datetime.now(),
                 "cl_order_id": order_record["cl_order_id"],
                 "fill_qty": 0,
                  "scaled_fill_price": None
@@ -1045,6 +1064,7 @@ class FakeServerBrainCQG(ServerBrain):
             # send ack
             ack_msg = self._ack(conn, order_record, TransactionStatus.ACK_PLACE)
             await self.trade_stream_router.publish(conn, ack_msg)
+            logger.debug(f"new_order_ack_message: {ack_msg}")
             
         except InvalidSessionStateOpError:
             reject_msg = self._reject(
@@ -1091,7 +1111,8 @@ class FakeServerBrainCQG(ServerBrain):
 
             ack_msg = self._ack(conn, ref_order, TransactionStatus.IN_MODIFY)
             await self.trade_stream_router.publish(conn, ack_msg)
-            
+            logger.debug(f"modify_ack_message: {ack_msg}")
+
             ref_order["pending_modify_ack"]: bool = True
             is_modified = True
             
@@ -1108,6 +1129,8 @@ class FakeServerBrainCQG(ServerBrain):
                         ref_order, TransactionStatus.ACK_MODIFY
                         )
                     await self.trade_stream_router.publish(conn, mod_result_msg)
+                    logger.debug(f"modify_ack_message: {ack_msg}")
+
                     ref_order["pending_modify_ack"] = False
                 del self._order_registry[old_order_id]
 
@@ -1124,6 +1147,8 @@ class FakeServerBrainCQG(ServerBrain):
                 raise OrderNotFoundError(f"order_id: {order_id} is not in the order registry.")
             # send ack
             ack_msg = self._ack(conn, order_record, TransactionStatus.IN_CANCEL)
+            logger.debug(f"cancel_ack_message: {ack_msg}")
+
             await self.trade_stream_router.publish(conn, ack_msg)        
 
             # Lazy deletion forthe cleanup later in the matcher queue
@@ -1185,7 +1210,7 @@ class FakeServerBrainCQG(ServerBrain):
                         "trans_id": self._latest_trans_id_int,
                         "trans_utc_timestamp": order_record.get("trans_utc_timestamp") \
                             if order_record.get("trans_utc_timestamp") is not None \
-                                else int(datetime.now().timestamp()),
+                                else datetime.now(),
                         "cl_order_id": order_record["cl_order_id"],
                         "fill_qty": 0,
                         "scaled_fill_price": None
