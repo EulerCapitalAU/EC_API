@@ -769,7 +769,7 @@ class FakeServerBrainCQG(ServerBrain):
                 
                 # matching order.
                 n: int = len(order_queue)
-                
+                logger.debug(f"matcher_loop order_queue id={id(order_queue)} length: {n}")
                 for _ in range(n):
                     conn, symbol_name, order_record = order_queue.pop()
                     logger.debug(f"new order_record in the matcher loop: {order_record}")
@@ -798,39 +798,48 @@ class FakeServerBrainCQG(ServerBrain):
                             logger.debug(f"[Mock Exchange] filled trade_result_msg: {trade_result_msg}")
 
                     else: # reinsert back into the waiting queue
-                        order_queue.appendleft(order_record)
+                        order_queue.appendleft((conn, symbol_name, order_record))
                         logger.debug(f"Not match, reinsert order_record: {order_record}")
                         
         except (MaxSymbolsExceededError, MaxSubscribersExceededError) as e:
             logger.warning(str(e))
-
+        except Exception:
+            logger.exception("matcher_loop crashed")
+            
     # --------- Trade Logic and CQG Msg generation           
     def _is_marketable(self, order_record: dict[str, Any], cur_tick: int) -> bool:
         # check if the sitting order is triggered 
         match order_record["order_type"]:
             case Order.OrderType.ORDER_TYPE_LMT:
                 if order_record["side"] == Order.Side.SIDE_BUY:
+                    logger.debug("LMT branch, Buy")
                     if cur_tick > order_record["scaled_limit_price"]:
                         return False
                 elif order_record["side"] == Order.Side.SIDE_SELL:
+                    logger.debug("LMT branch, Sell")
                     if cur_tick < order_record["scaled_limit_price"]:
                         return False
 
             case Order.OrderType.ORDER_TYPE_STP:
                 if order_record["side"] == Order.Side.SIDE_BUY:
+                    logger.debug("STP branch, Buy")
                     if cur_tick < order_record["scaled_stop_price"]:
                         return False
                 elif order_record["side"] == Order.Side.SIDE_SELL:
+                    logger.debug("STP branch, Sell")
                     if cur_tick > order_record["scaled_limit_price"]:
                         return False
             case Order.OrderType.ORDER_TYPE_STL: # once this is triggered, special path
                 if order_record["side"] == Order.Side.SIDE_BUY:
+                    logger.debug("STL branch, Buy")
                     if cur_tick < order_record["scaled_stop_price"]:
                         return False
                 elif order_record["side"] == Order.Side.SIDE_SELL:
+                    logger.debug("STL branch, Sell")
                     if cur_tick > order_record["scaled_stop_price"]:
                         return False
             case _: # MKT order
+                logger.debug("MKT branch, Buy or Sell")
                 pass
         return True
     
