@@ -3,6 +3,7 @@ import os, json
 import time
 import logging
 from contextlib import asynccontextmanager
+import aiosqlite
 import uvicorn
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -29,12 +30,19 @@ from tests.integration.fixtures.engine_enums import EngineState
 logger = logging.getLogger(__name__)
 
 class ControlPanel:
-    def __init__(self, channel_cfg_addr:str):
+    def __init__(
+            self, channel_cfg_addr:str,
+            trade_log_db_addr: str,
+            ord_sts_table_name: str
+        ):
         self.channel_cfg_addr = channel_cfg_addr
         self.channel: Channel = RedisChannel(
             channel_cfg_addr, 
             service_tag="control_panel_streams"
             )
+        
+        self.TRADE_LOG_DB_ADDR: str = trade_log_db_addr
+        self.ord_sts_table_name: str = ord_sts_table_name
         # ----- Feed Tracking -----
         self.feeds_in_use_data_engine: set = set()
         self.feeds_in_use_trade_engine: set = set()
@@ -302,12 +310,12 @@ class ControlPanel:
     async def list_datafeeds_in_use(self) -> list[str]:...
 
 # ----- Control Panel Setup
-def make_lifespan(cfg_path: str):
+def make_lifespan(cfg_path: str, trade_log_db_addr: str, ord_sts_table_name: str):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         #cfg_path = os.environ["CONTROL_PANEL_CHANNEL_CFG"]   # or argv, or wherever you want it from
         
-        control_panel = ControlPanel(cfg_path)
+        control_panel = ControlPanel(cfg_path, trade_log_db_addr, ord_sts_table_name)
         await control_panel.start()
         app.state.control_panel = control_panel
         try:
@@ -320,8 +328,15 @@ def make_lifespan(cfg_path: str):
 def get_control_panel(request: Request) -> ControlPanel:
     return request.app.state.control_panel
 
-def create_app(cfg_path: str) -> FastAPI:
-    app = FastAPI(title="Control Channel", version="0.1.0", lifespan=make_lifespan(cfg_path))
+def create_app(
+        cfg_path: str,
+        trade_log_db_addr: str = "",
+        ord_sts_table_name: str = "ord_sts",
+    ) -> FastAPI:
+    app = FastAPI(
+        title="Control Channel", version="0.1.0", 
+        lifespan=make_lifespan(cfg_path, trade_log_db_addr, ord_sts_table_name)
+        )
     app.include_router(router)   # routes defined on an APIRouter() at module scope, see below
     #app.mount("/static", StaticFiles(directory=os.path.join(base_dir, "static")), name="static")
 
@@ -393,8 +408,11 @@ async def select_feed(request: Request, symbol: str):
     return templates.TemplateResponse(request, "partials/live_feed.html", {"symbol": symbol})
 
 @router.get("/ui/select_trade_symbol", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
-async def select_trade_symbol(request: Request, symbol: str):
-    records = await query_order_records(symbol)
+async def select_trade_symbol(
+        request: Request, symbol: str,
+        control_panel: ControlPanel = Depends(get_control_panel)
+    ):
+    records = await query_order_records(symbol, control_panel)
     return templates.TemplateResponse(
         request, "partials/order_records.html", {"symbol": symbol, "records": records}
     )
@@ -450,7 +468,20 @@ async def ws_feed(websocket: WebSocket, symbol: str) -> None:
         await channel.disconnect()
         
 # ----- Recorder related -----
-async def query_order_records(symbol: str) -> list[dict]:
+async def query_order_records(symbol: str, control_panel: ControlPanel) -> list[dict]:
+    if not control_panel.TRADE_LOG_DB_ADDR or not control_panel.ord_sts_table_name:
+        return []
+    
+    bare_symbol = symbol.split(":")[-1]
+    async with aiosqlite.connect(control_panel.TRADE_LOG_DB_ADDR) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            f"SELECT * FROM {control_panel.ord_sts_table_name} "
+            f"WHERE symbol_name = ? ORDER BY status_utc_timestamp DESC",
+            (bare_symbol,),
+        )
+        rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
     # TODO: query ord_sts_table_name in TRADE_LOG_DB_ADDR for this symbol — see the
     # staleness/filtering design from the earlier brainstorm (latest row where
     # cl_order_id IS NOT NULL, not just latest by timestamp).
@@ -458,7 +489,7 @@ async def query_order_records(symbol: str) -> list[dict]:
     # ord_sts_table_name at all — those are only loaded inside TradeEngineCQG.__init__
     # from its own usr_cfg. You'll need to hand ControlPanel that path (new constructor
     # arg, or point it at the same usr_cfg) before this can do a real query.
-    return []
+    #return []
 
 # ----- Trade Engine -----
 @router.post("/action/tradefeeds/enable", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])

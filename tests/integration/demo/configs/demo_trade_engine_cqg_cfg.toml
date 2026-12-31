@@ -6,7 +6,7 @@ ACCOUNT_ID = 51138551
 PRIVATE_LABEL = "private_label_a"
 
 [trade_recorders]
-TRADE_LOG_DB_ADDR = "/app/trade_log.db"
+TRADE_LOG_DB_ADDR = "/app/data/trade_log.db"
 ord_sts_table_name = "ord_sts"
 pos_sts_table_name = "pos_sts"
 acc_summ_table_name = "acc_summ"
