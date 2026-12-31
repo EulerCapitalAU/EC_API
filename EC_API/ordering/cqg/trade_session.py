@@ -218,6 +218,9 @@ class TradeSessionCQG:
                         parsed_ord_sts = parse_server_msg(ord_q.get_nowait(), ordering_parsers)
 
                         for p_ord_sts in parsed_ord_sts:
+                            prev = self.latest_order_state_by_chain.get(chain_order_id)
+                            if "order" not in p_ord_sts and prev and "order" in prev:
+                                p_ord_sts["order"] = prev["order"]
                             # update cl_order_id for order changes
                             #if p_ord_sts.get("order", {}).get("cl_order_id"):
                             #    chain_order_id = self.cl_to_chain[p_ord_sts["order"]["cl_order_id"]]
@@ -233,6 +236,7 @@ class TradeSessionCQG:
                             )
                             
                             if self._auto_log:
+                                logger.debug(f"[tracker_loop()] p_ord_sts to be logged: {p_ord_sts}")
                                 await self._ord_sts_recorder.record(
                                     flatten_order_status(p_ord_sts, self._symbol_registry)
                                     )
