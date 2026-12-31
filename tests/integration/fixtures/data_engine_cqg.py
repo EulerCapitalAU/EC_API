@@ -183,7 +183,7 @@ class DataEngineCQG:
             if self.state is not EngineState.RUNNING:
                 continue            
             try:
-                logger.info(f"[Data Engine] {symbol_name} parsed_msg: {parsed_msg}")
+                #logger.info(f"[Data Engine] {symbol_name} parsed_msg: {parsed_msg}")
                 await self.channel.broadcast(parsed_msg, out_stream_name)
             except ChannelBroadcastError:
                 logger.warning(f"[Data Engine] broadcast error_{symbol_name}")

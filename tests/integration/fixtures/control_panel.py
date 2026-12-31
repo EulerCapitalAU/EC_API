@@ -35,7 +35,7 @@ class ControlPanel:
             channel_cfg_addr, 
             service_tag="control_panel_streams"
             )
-        # --- 
+        # ----- Feed Tracking -----
         self.feeds_in_use_data_engine: set = set()
         self.feeds_in_use_trade_engine: set = set()
         
@@ -48,6 +48,9 @@ class ControlPanel:
         self.data_engine_cqg_state: EngineState = None #!!! to be filled later
         self.trade_engine_cqg_state: EngineState = None
         self.monitor_engine_cqg_state: EngineState = None
+        
+        # ------ Order Tracking ----
+        self.active_order_id: dict[str, Any] = dict()
         
     async def start(self):
         await self.channel.connect()

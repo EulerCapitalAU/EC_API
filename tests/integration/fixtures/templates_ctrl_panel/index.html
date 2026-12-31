@@ -482,8 +482,8 @@
                   <option value="ICO">ICO</option>
                 </select>
               </div>
-              <input name="limit_price" type="number" placeholder="Limit Price" data-show-for="NEW_ORDER,MODIFY_ORDER" data-show-for-order-type="LMT,STL" />
-              <input name="stop_price" type="number" placeholder="Stop Price" data-show-for="NEW_ORDER,MODIFY_ORDER" data-show-for-order-type="STP,STL" />
+              <input name="limit_price" type="number"  step="any" placeholder="Limit Price" data-show-for="NEW_ORDER,MODIFY_ORDER" data-show-for-order-type="LMT,STL" />
+              <input name="stop_price" type="number"  step="any" placeholder="Stop Price" data-show-for="NEW_ORDER,MODIFY_ORDER" data-show-for-order-type="STP,STL" />
             
               <button class="btn-accent" style="margin-left: auto;" type="submit">Submit</button>
             </form>   
@@ -574,16 +574,17 @@
   const reqType = form.querySelector('[name="request_type"]');
   const orderType = form.querySelector('[name="order_type"]');
 
-  function refresh() {
-    form.querySelectorAll('[data-show-for]').forEach(el => {
-      let visible = el.dataset.showFor.split(',').includes(reqType.value);
-      if (visible && el.dataset.showForOrderType && orderType) {
-        visible = el.dataset.showForOrderType.split(',').includes(orderType.value);
-      }
-      el.hidden = !visible;
-      el.querySelectorAll('input, select').forEach(f => f.disabled = !visible);
-    });
-  }
+    function refresh() {
+      form.querySelectorAll('[data-show-for]').forEach(el => {
+        let visible = el.dataset.showFor.split(',').includes(reqType.value);
+        if (visible && el.dataset.showForOrderType && orderType) {
+          visible = el.dataset.showForOrderType.split(',').includes(orderType.value);
+        }
+        el.hidden = !visible;
+        const fields = el.matches('input, select') ? [el] : [...el.querySelectorAll('input, select')];
+        fields.forEach(f => f.disabled = !visible);
+      });
+    }
   reqType.addEventListener('change', refresh);
   form.addEventListener('change', e => { if (e.target.name === 'order_type') refresh(); });
   refresh();
