@@ -61,7 +61,7 @@ class LiveOrderCQG(LiveOrder):
         return self._conn.rid()
 
     # --- CQG function calls
-    async def _new_order_request(self, request_details: dict[str, Any]) -> list[dict]:
+    async def _new_order_raw_request(self, request_details: dict[str, Any]) -> list[dict]:
         with msg_io_error_handler(LiveOrderRequestError, timeout_error=LiveOrderTimeOutError):
             client_msg = build_new_order_request_msg(**request_details)
             confirm_key = (
@@ -81,7 +81,11 @@ class LiveOrderCQG(LiveOrder):
             await self._transport.send(client_msg)
 
             server_msg = await asyncio.wait_for(fut, timeout=self.timeout)
-            return parse_server_msg(server_msg, ordering_parsers)
+            return server_msg, parse_server_msg(server_msg, ordering_parsers)
+        
+    async def _new_order_request(self, request_details: dict[str, Any]) -> list[dict]:
+        _, parsed = await self._new_order_raw_request(request_details)
+        return parsed
 
     async def _modify_order_request(
         self,
@@ -290,7 +294,7 @@ class LiveOrderCQG(LiveOrder):
             case RequestType.NEW_ORDER:
                 details["contract_id"] = contract_id
 
-                parsed_server_msg = await self._new_order_request(details)
+                server_msg, parsed_server_msg = await self._new_order_raw_request(details)
                 for p_s_msg in parsed_server_msg:
                     if p_s_msg.get("chain_order_id"):
                         chain_order_id = p_s_msg["chain_order_id"]
@@ -299,7 +303,8 @@ class LiveOrderCQG(LiveOrder):
                         )
 
                         q = self.stream_router.subscribe(chain_order_id)
-
+                        await q.put(server_msg)   # replay the ACK the publish() race always misses
+                        
                         self._trade_session._pending_chain_q.append((chain_order_id, q))
                         self._conn._trade_work_evt.set()
             # ---

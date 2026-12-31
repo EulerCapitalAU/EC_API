@@ -6,6 +6,7 @@ Created on Fri Jul 17 03:11:13 2026
 @author: dexter
 """
 import time
+import asyncio
 import json
 from typing import Optional, Any, Callable
 import sqlite3
@@ -54,6 +55,8 @@ class SQLiteRecorder(Recorder):
         self._buf: list[Any] = list()
         self._rejected: list[Any] = list()
         
+        self._flush_task: Optional[asyncio.Task] = None
+        
     @property
     def schema(self) -> SQLSchemaTable:
         return self._schema
@@ -87,10 +90,20 @@ class SQLiteRecorder(Recorder):
             raise RecorderCriticalError(str(e)) from e
             
         self._last_flush = time.monotonic()
-
+        self._flush_task = asyncio.create_task(self._periodic_flush_task())
+        
     async def stop(self) -> None:
         if self._db is None:
             return
+        
+        if self._flush_task is not None:
+            self._flush_task.cancel()
+            try:
+                await self._flush_task
+            except asyncio.CancelledError:
+                pass
+            self._flush_task = None
+            
         try:
             await self._flush()
         finally:
@@ -158,5 +171,13 @@ class SQLiteRecorder(Recorder):
         finally:
             self._last_flush = time.monotonic()
 
+    async def _periodic_flush_task(self) -> None:
+        try:
+            while True:
+                await asyncio.sleep(self._flush_interval)
+                if self._buf or self._rejected:
+                    await self._flush()
+        except asyncio.CancelledError:
+            pass
             
     
