@@ -524,7 +524,8 @@ class TradeEngineCQG:
                     self.conn,
                     ord_sts_recorder=self.ord_sts_recorder,
                     pos_sts_recorder=self.pos_sts_recorder,
-                    acc_summ_recorder=self.acc_summ_recorder
+                    acc_summ_recorder=self.acc_summ_recorder,
+                    auto_log=True
                     )
                 
                 # Setup Controller

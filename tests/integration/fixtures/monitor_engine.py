@@ -347,7 +347,7 @@ class MonitorEngine:
                 sts_res: dict[StatType, tuple[float,...]] = self.datafeeds[in_stream_name].get_stat_snapshot_batch()
                 packable: tuple[tuple[int, tuple[float,...]]] = tuple((stat_type.value, values) for stat_type, values in sts_res.items())
                 await self.channel.broadcast(packable, out_stream_name)
-                logger.debug(f"[Monitor Engine] Send Stat Snapshot of {out_stream_name}:{packable}")
+                #logger.debug(f"[Monitor Engine] Send Stat Snapshot of {out_stream_name}:{packable}")
             except asyncio.CancelledError:
                 raise
             except Exception as e:
