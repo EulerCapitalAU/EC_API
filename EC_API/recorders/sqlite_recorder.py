@@ -55,7 +55,9 @@ class SQLiteRecorder(Recorder):
         self._buf: list[Any] = list()
         self._rejected: list[Any] = list()
         
+        # Flush related task
         self._flush_task: Optional[asyncio.Task] = None
+        self._flush_lock: asyncio.Lock = asyncio.Lock()
         
     @property
     def schema(self) -> SQLSchemaTable:
@@ -138,38 +140,39 @@ class SQLiteRecorder(Recorder):
         if self._db is None:
             raise RecorderOperationalError("_flush() called without an established DB connection.") 
         
-        try:
-            if self._buf:
-                await self._db.executemany(self._insert_query, self._buf)
-            
-            if self._policy is RecorderErrorPolicy.DROP:
+        async with self._flush_lock:
+            try:
+                if self._buf:
+                    await self._db.executemany(self._insert_query, self._buf)
                 
-                if self._rejected_schema is  None:
-                    raise RecorderOperationalError("_flush() called before start() initialized the rejected-rows schema.")
-                
-                if self._rejected:
-                    await self._db.executemany(
-                        self._rejected_schema.insert_query('sqlite3'), self._rejected
-                        )
-                
-            await self._db.commit()
-            self._rejected.clear()
-            self._buf.clear()
-
-        except sqlite3.OperationalError as e:
-            await self._db.rollback()
-            raise RecorderOperationalError(str(e)) from e
-        except sqlite3.IntegrityError as e:
-            await self._db.rollback()
-            raise RecorderCriticalError(str(e)) from e
-        except sqlite3.ProgrammingError as e:
-            await self._db.rollback()
-            raise RecorderOperationalError(str(e)) from e
-        except (OverflowError, sqlite3.Error) as e:
-            await self._db.rollback()
-            raise RecorderCriticalError(str(e)) from e
-        finally:
-            self._last_flush = time.monotonic()
+                if self._policy is RecorderErrorPolicy.DROP:
+                    
+                    if self._rejected_schema is  None:
+                        raise RecorderOperationalError("_flush() called before start() initialized the rejected-rows schema.")
+                    
+                    if self._rejected:
+                        await self._db.executemany(
+                            self._rejected_schema.insert_query('sqlite3'), self._rejected
+                            )
+                    
+                await self._db.commit()
+                self._rejected.clear()
+                self._buf.clear()
+    
+            except sqlite3.OperationalError as e:
+                await self._db.rollback()
+                raise RecorderOperationalError(str(e)) from e
+            except sqlite3.IntegrityError as e:
+                await self._db.rollback()
+                raise RecorderCriticalError(str(e)) from e
+            except sqlite3.ProgrammingError as e:
+                await self._db.rollback()
+                raise RecorderOperationalError(str(e)) from e
+            except (OverflowError, sqlite3.Error) as e:
+                await self._db.rollback()
+                raise RecorderCriticalError(str(e)) from e
+            finally:
+                self._last_flush = time.monotonic()
 
     async def _periodic_flush_task(self) -> None:
         try:

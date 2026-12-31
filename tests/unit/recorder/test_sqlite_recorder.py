@@ -59,7 +59,6 @@ async def test_flush_triggers_at_time_interval(schema, db_path) -> None:
     
     time.sleep(0.2)
     await recorder.record({"field_0": 3, "field_1": "c"})
-
     assert await _count_rows(db_path) == 3
     await recorder.stop()
     
