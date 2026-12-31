@@ -1,3 +1,6 @@
+volumes:
+  trade_log_db:
+  
 services:
   redis:
     image: redis:7
@@ -40,7 +43,9 @@ services:
             condition: service_healthy
     dns: ["1.1.1.1", "8.8.8.8"]
     dns_opt: ["single-request"]
-    
+    volumes:
+      - trade_log_db:/app/data
+      
   monitor_engine:  
     image: ec_api_demo_app:latest
     build: .
@@ -57,3 +62,5 @@ services:
     ports: ["8080:8080"]
     dns: ["1.1.1.1", "8.8.8.8"]
     dns_opt: ["single-request"]
+    volumes:
+      - trade_log_db:/app/data
