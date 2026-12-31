@@ -581,7 +581,7 @@ class FakeServerBrainCQG(ServerBrain):
                 parsed_tick: ServerMsg = self._parse_tick_to_server_msg(
                     contract_id, price, prev_price, scale
                     )
-                logger.debug(f"symbol_name:{symbol_name}: parsed_tick:{parsed_tick}")
+                #logger.debug(f"symbol_name:{symbol_name}: parsed_tick:{parsed_tick}")
                 await out_queue.put(parsed_tick)
                 prev_price = price
                 
@@ -871,7 +871,7 @@ class FakeServerBrainCQG(ServerBrain):
             qty=order_record.get("qty"),
             scaled_limit_price=order_record.get("scaled_limit_price"),
             scaled_stop_price=order_record.get("scaled_stop_price"),
-            ) if event_type == TransactionStatus.Status.ACK_PLACE else None
+            ) #if event_type == TransactionStatus.Status.ACK_PLACE else None
         
         return build_order_statuses_flexible_server_msg(
             ServerMsg(),
@@ -949,6 +949,17 @@ class FakeServerBrainCQG(ServerBrain):
                     conn, order_record["account_id"], TradeSub.SubscriptionScope.SUBSCRIPTION_SCOPE_ORDERS
                 )
                 
+                order_stub = build_order_server_msg(
+                    cl_order_id=order_record["cl_order_id"],
+                    account_id=order_record["account_id"],
+                    contract_id=order_record["contract_id"],
+                    side=order_record.get("side"),
+                    order_type=order_record["order_type"],
+                    duration=order_record["duration"],
+                    qty=order_record.get("qty"),
+                    scaled_limit_price=order_record.get("scaled_limit_price"),
+                    scaled_stop_price=order_record.get("scaled_stop_price"),
+                    )
                 # Package and build the server Msg for Order Statuses
                 trade_result = build_order_statuses_flexible_server_msg(
                     ServerMsg(),
@@ -960,6 +971,7 @@ class FakeServerBrainCQG(ServerBrain):
                     scaled_avg_fill_price = price,
                     qty = abs(order_record['qty']),
                     transaction_params = transaction_params,
+                    order = order_stub
                     )
                 
                 # -- Check for position Status subscope
