@@ -74,7 +74,7 @@
 
     .app {
       display: grid;
-      grid-template-columns: 1.0fr 1.5fr minmax(0, 1fr) 2.5fr;
+      grid-template-columns: 1.0fr 1.5fr minmax(0, 1fr) minmax(0, 3.5fr);
       min-height: calc(100vh - 57px);
     }
 
@@ -183,11 +183,23 @@
     }
     .observe {
       border: 1px solid var(--border); border-radius: var(--radius);
-      padding: 14px; min-height: 160px; color: var(--muted);
+      padding: 14px; min-height: 600px; color: var(--muted);
       display: flex; flex-direction: column; gap: 8px;
+      min-width: 0;
+      overflow: hidden;
     }
     .observe h3 { margin: 0; font-size: 13px; color: var(--text); font-weight: 600; }
     .observe .placeholder { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; }
+    
+    .record-table-wrap { overflow: auto; max-height: 70vh; max-width: 100%; }
+    .record-table { border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+    .record-table th, .record-table td {
+      border: 1px solid var(--border); padding: 4px 8px; text-align: left;
+    }
+    .record-table thead th {
+      position: sticky; top: 0; background: var(--panel-2); color: var(--text);
+    }
+    .record-table tbody tr:nth-child(even) { background: rgba(255,255,255,0.02); }
     
     .stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin-top: 10px; }
     .stat-tile {

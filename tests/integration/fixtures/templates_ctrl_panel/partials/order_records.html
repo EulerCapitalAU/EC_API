@@ -1,12 +1,25 @@
-<h3>Order Records - {{ symbol }}</h3>
+<h3>Order Records — {{ symbol.split(":")[-1] }}</h3>
 {% if records %}
-<table class="symbol-table">
-  <tbody>
-    {% for r in records %}
-    <tr><td>{{ r }}</td></tr>
-    {% endfor %}
-  </tbody>
-</table>
+<div class="record-table-wrap">
+  <table class="record-table">
+    <thead>
+      <tr>
+        {% for col in records[0].keys() %}
+        <th>{{ col }}</th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in records %}
+      <tr>
+        {% for col in records[0].keys() %}
+        <td>{{ r[col] }}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
 {% else %}
-<div class="placeholder">No order records yet for {{ symbol }}.</div>
+<div class="placeholder">No order records yet for {{ symbol.split(":")[-1] }}.</div>
 {% endif %}
