@@ -28,16 +28,22 @@ class RedisChannel(Channel):
         # --- global settings
         self.r: Optional[aioredis.Redis] = None
         self.pipeline: Optional[Pipeline] = None
-        self._pubsub: Optional[PubSub] = None
-                
+        #self.pubsub: Optional[PubSub] = None
+        self.pubsub_map: dict[str, PubSub] = dict() # {stream_name:PubSub()}
+        
         # --- Redis Stream settings
         self.host_name: Optional[dict[str, str]] = None
 
         self.out_streams: Optional[set[str]] = None
         self.in_streams: Optional[set[str]] = None
         
+        self.out_streams_pubsub: Optional[set[str]] = None
+        self.in_streams_pubsub: Optional[set[str]] = None
+        
         self.maxlen_out_stream: int = 50_000
         self.xread_block: int = 5000
+        
+        self.pubsub_block: float = 5.0   # seconds
         # for redis stream message tracking
         self.last_ids: Optional[dict[str, str]] = None
         
@@ -67,7 +73,12 @@ class RedisChannel(Channel):
                     raise KeyError("In field 'streams', at least one of these must be present: 'in_streams' and 'out_streams'.")
                 
                 self.last_ids = {name: '0' for name in self.in_streams}
+                
+                # empty set by default with/without inputs
+                self.in_streams_pubsub = set(para[self._service_tag].get("in_streams_pubsub", []))
+                self.out_streams_pubsub = set(para[self._service_tag].get("out_streams_pubsub", []))
 
+    # --- Redis stream
     async def add_in_stream(self, stream_name: str) -> None:
         if self.in_streams is None or self.last_ids is None:
             raise ChannelMissingSettingError("Channel streams are not configured.")
@@ -106,6 +117,48 @@ class RedisChannel(Channel):
         if self.last_ids is not None:
             self.last_ids.pop(stream_name, None)
             
+    # --- Redis Pubsub
+    async def add_in_stream_pubsub(self, stream_name: str) -> None: 
+        if self.in_streams_pubsub is None:
+            raise ChannelMissingSettingError("Channel streams are not configured.")
+        if stream_name in self.in_streams_pubsub:
+            raise ChannelSubscriptionError(f"stream_name: {stream_name} is already in the channel Pubsub.")
+    
+        self.in_streams_pubsub.add(stream_name)        
+        
+    async def add_out_stream_pubsub(self, stream_name: str) -> None:
+        if self.out_streams_pubsub is None:
+            raise ChannelMissingSettingError("Channel streams are not configured.")
+        if stream_name in self.out_streams_pubsub:
+            raise ChannelSubscriptionError(f"stream_name: {stream_name} is already in the channel Pubsub.")
+    
+        self.out_streams_pubsub.add(stream_name)
+            
+    async def remove_in_stream_pubsub(self, stream_name:str) -> None:
+        if self.in_streams_pubsub is None:
+            raise ChannelMissingSettingError("Channel streams are not configured.")
+        if stream_name not in self.in_streams_pubsub:
+            raise ChannelSubscriptionError(f"stream_name: {stream_name} is not in the channel.")
+        pubsub_stream = self.pubsub_map.pop(stream_name, None)
+        if pubsub_stream is not None:
+            await pubsub_stream.unsubscribe(stream_name)
+            await pubsub_stream.aclose()
+    
+        self.in_streams_pubsub.discard(stream_name)
+    
+    async def remove_out_stream_pubsub(self, stream_name: str) -> None:
+        if self.out_streams_pubsub is None:
+            raise ChannelMissingSettingError("Channel streams are not configured.")
+        if stream_name not in self.out_streams_pubsub:
+            raise ChannelSubscriptionError(f"stream_name: {stream_name} is not in the channel.")
+        
+        pubsub_stream = self.pubsub_map.pop(stream_name, None)
+        if pubsub_stream is not None:
+            await pubsub_stream.unsubscribe(stream_name)
+            await pubsub_stream.aclose()
+    
+        self.out_streams_pubsub.discard(stream_name)
+            
     # ---- Connection
     async def connect(self):
         if not self.host_name:
@@ -117,7 +170,7 @@ class RedisChannel(Channel):
             socket_timeout=None,
             )
         
-        self._pubsub = self.r.pubsub()
+        #self.pubsub = self.r.pubsub()
         self.pipeline = self.r.pipeline()
         
         if (self.in_streams is not None) and (self.last_ids is not None):
@@ -128,17 +181,21 @@ class RedisChannel(Channel):
     async def disconnect(self):
         if not self.r:
             raise ChannelMissingSettingError("Redis server was not initiated.")
-        assert self._pubsub is not None
-        await self._pubsub.aclose()
+        assert self.pubsub_map
+        for k, v in self.pubsub_map.items():
+            await v.aclose()
         await self.r.aclose()
         self.r = None
-        self._pubsub = None
+        self.pubsub_map = dict()
         self.pipeline = None
 
     # --- Regular method. Redis default to stream
     async def broadcast(self, parsed_msg: tuple, stream_name:str, data_name: str='data') -> None:
         if not self.r:
             raise ChannelMissingSettingError("Redis server was not initiated.")
+            
+        if stream_name not in self.out_streams:
+            raise ChannelBroadcastError(f"Stream name: {stream_name} not in out_streams list.")
 
         try:
            await self.r.xadd(stream_name, {data_name: msgpack.packb(parsed_msg)},
@@ -149,6 +206,9 @@ class RedisChannel(Channel):
     async def listen(self, stream_name: str, data_name: str='data') -> tuple | None:
         if not self.r:
             raise ChannelMissingSettingError("Redis server was not initiated.")
+            
+        if stream_name not in self.in_streams:
+            raise ChannelListenError(f"Stream name: {stream_name} not in in_streams list.")
 
         if self.last_ids is None:
             raise ChannelMissingSettingError("Streams not configured.")
@@ -175,42 +235,60 @@ class RedisChannel(Channel):
 
     # --- Special method. For heartbeat or transient messages
     async def subscribe_pubsub(self, channel: str) -> None:   
-        if not self._pubsub:
+        if not self.r:
             raise ChannelMissingSettingError("Redis server was not initiated.")
+            
+        if channel in self.pubsub_map.keys():
+            raise ChannelSubscriptionError(f"Channel '{channel}' is already subscribed. ")
+
         try:
-            await self._pubsub.subscribe(channel)
+            self.pubsub_map[channel] = self.r.pubsub(ignore_subscribe_messages=True)
+            await self.pubsub_map[channel].subscribe(channel.encode())
+            #await self.pubsub_map[channel].get_message()
+            
         except Exception as e:
             raise ChannelSubscriptionError(str(e))
 
     async def unsubscribe_pubsub(self, channel: str) -> None:
-        if not self._pubsub:
+        if not self.r:
             raise ChannelMissingSettingError("Redis server was not initiated.")
-            
-        if channel.encode() not in self._pubsub.channels.keys():
+                        
+        if channel not in self.pubsub_map.keys():
             raise ChannelSubscriptionError(f"Not subscribed to '{channel}'")
 
         try:
-            await self._pubsub.unsubscribe(channel.encode())
+            await self.pubsub_map[channel].unsubscribe(channel.encode())
+            #await self.pubsub_map[channel].get_message()
+
             #!!! add our own tracker
         except Exception as e:
             raise ChannelSubscriptionError(str(e))
 
-    async def broadcast_pubsub(self, parsed_msg: tuple, stream_name: str, data_name: str='data') -> None:
-        if not self.r:
-            raise ChannelMissingSettingError("Redis server was not initiated.")
+    async def broadcast_pubsub(self, parsed_msg: tuple, stream_name: str) -> None:
+        if not self.pubsub_map.get(stream_name):
+            raise ChannelMissingSettingError("Redis pubsub server was not initiated.")
+        if stream_name not in self.out_streams_pubsub:
+            raise ChannelBroadcastError(f"Stream name: {stream_name} not in out_streams_pubsub list.")
 
         try:
             await self.r.publish(stream_name, msgpack.packb(parsed_msg))
         except Exception as e:
             raise ChannelBroadcastError(str(e))
     
-    async def listen_pubsub(self):
-        if not self._pubsub:
-            raise ChannelMissingSettingError("Redis server was not initiated.")
+    async def listen_pubsub(self, stream_name: str):
+        if not self.pubsub_map.get(stream_name):
+            raise ChannelMissingSettingError("Redis pubsub server was not initiated.")
+            
+        if stream_name not in self.in_streams_pubsub:
+            raise ChannelListenError(f"Stream name: {stream_name} not in in_streams_pubsub list.")
 
         try:
-          async for message in self._pubsub.listen():
-              if message['type'] == 'message':
-                  return tuple(msgpack.unpackb(message['data'], raw=False))
+            message = await self.pubsub_map[stream_name].get_message(
+                timeout=self.pubsub_block)
+            if message is None or message["type"] != "message" or\
+               message["channel"] != stream_name.encode():
+                return 
+
+            return tuple(msgpack.unpackb(message['data'], raw=False))
         except Exception as e:
             raise ChannelListenError(str(e))
