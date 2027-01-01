@@ -74,6 +74,8 @@ class ControlPanel:
         return list(self.feeds_in_use_trade_engine)
     
     # ------ Control Panel internal functions ------
+    # --- loop tasks to listen to system-wide signals
+    
     # --- the dispatch function 
     async def publish_event(self, kind: str, content: dict) -> None:
         event_stream: str = ""
@@ -91,6 +93,13 @@ class ControlPanel:
         await channel.connect()
         await channel.add_in_stream(stream_name)
         
+        return channel
+    
+    async def create_ws_pubsub_channel(self, tag: str) -> RedisChannel:
+        channel = RedisChannel(self.channel_cfg_addr, service_tag="control_panel_streams")
+        await channel.connect()
+        await channel.add_in_stream_pubsub(tag)
+        await channel.subscribe_pubsub(tag)
         return channel
     
     def _write_datafeed_snapshot(self) -> None:...
@@ -466,7 +475,27 @@ async def ws_feed(websocket: WebSocket, symbol: str) -> None:
     finally:
         await channel.remove_in_stream(stream_name)
         await channel.disconnect()
-        
+
+@router.websocket("/ws/health/{tag}")
+async def ws_health(websocket: WebSocket, tag: str) -> None:
+    # for heartbeat mainly
+    await websocket.accept()
+    control_panel: ControlPanel = websocket.app.state.control_panel
+    channel = await control_panel.create_ws_pubsub_channel(tag)
+    try:
+        while True:
+            msg = await channel.listen_pubsub(tag)
+            if msg is None:
+                continue
+            ts, value = msg
+            await websocket.send_json({"time": ts, "value": value})
+    except (WebSocketDisconnect, ChannelListenError, ChannelMissingSettingError) as e:
+        logger.warning(f"[ws_health] closing feed for {tag}: {e}")
+    finally:
+        await channel.remove_in_stream_pubsub(tag)
+        await channel.disconnect()
+
+
 # ----- Recorder related -----
 async def query_order_records(symbol: str, control_panel: ControlPanel) -> list[dict]:
     if not control_panel.TRADE_LOG_DB_ADDR or not control_panel.ord_sts_table_name:

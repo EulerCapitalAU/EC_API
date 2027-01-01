@@ -41,7 +41,8 @@ from EC_API.exceptions import (
     TradeSessionTimeOutError,
     RecorderCriticalError,
     ControllerInputError,
-    RiskViolationError
+    RiskViolationError,
+    ChannelBroadcastError
     )
 from tests.integration.fixtures.engine_enums import (
     EngineState, ENGINESTATE_LIFECYCLE
@@ -290,6 +291,8 @@ class TradeEngineCQG:
         # ---- Sessions setting ----
         self.conn: Optional[ConnectCQG] = None
         self.trade_session: Optional[TradeSessionCQG] = None
+        self.heartbeat_task: Optional[asyncio.Task] = None
+        
         self.num_logon_trial: int = 10
         self.num_logoff_trial: int = 10
         
@@ -309,6 +312,8 @@ class TradeEngineCQG:
         
         # ---- Channel and Control----
         self.CTRL_STREAM: str = "CMD:TradeEngineCQG"
+        self.HEARTBEAT_TAG: str = "Evt:TradeEngineCQG:session_info:heartbeat"
+        
         self.controller: Optional[Controller] = None
         self._control_task: Optional[asyncio.Task] = None
         
@@ -319,7 +324,10 @@ class TradeEngineCQG:
             cur=EngineState.SETUP,
             allowed_starts=[EngineState.SETUP],
         )
-
+        
+        # ---- Health ----
+        self.ping_wait_time: float = 5.0 # seconds
+        
     @property
     def state(self):
         return self._state_mgr.cur
@@ -366,7 +374,32 @@ class TradeEngineCQG:
                 await self._package_and_send(order_type, order_info)
             except RiskViolationError as e:
                 logger.error("[Trade Engine] %s", e)
-            
+                
+    # ---- Health tasks
+    async def _heartbeat_loop(self, out_stream_pubsub: str) -> None:
+        while not self._terminate_evt.is_set():
+            if self.trade_session.state != ConnectionState.CONNECTED_LOGON:
+                await asyncio.sleep(self.ping_wait_time)
+                continue
+            else:
+                try:
+                    ping_token = "ping_"+str(self.trade_session.rid())
+                    parsed_server_msg: tuple[Any,...] = await self.trade_session.conn.ping(token = ping_token)
+                    
+                    RTT = parsed_server_msg[-1] - parsed_server_msg[-2] # pong_time - ping_time
+                    
+                    await self.channel.broadcast_pubsub(
+                        (parsed_server_msg[-1], RTT), out_stream_pubsub)
+                except (ChannelBroadcastError, ChannelMissingSettingError) as e:
+                    logger.exception(str(e))
+                except Exception as e:
+                    logger.exception(str(e))
+                finally:
+                    await asyncio.sleep(self.ping_wait_time)
+    # taks helath update loop
+    # ---- Signal tasks
+    # routinely send engine_state to the control_panel
+
     # ------- Controls
     async def command_response(self, cmd: tuple[Any, ...]) -> None:
         match cmd[0]: # ("CMD:add_stream", "order_info:WTI")

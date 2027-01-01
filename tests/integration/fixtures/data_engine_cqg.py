@@ -160,6 +160,8 @@ class DataEngineCQG:
         
         # ---- Channel and Control----
         self.CTRL_STREAM: str = "CMD:DataEngineCQG"
+        self.HEARTBEAT_TAG: str = "Evt:DataEngineCQG:session_info:heartbeat"
+
         self.controller: Optional[Controller] = None
         self._control_task: Optional[asyncio.Task] = None
         
@@ -212,6 +214,32 @@ class DataEngineCQG:
         while not self._terminate_evt.is_set():
             await self.stream_and_post(out_stream_name, symbol_name, level)
             await asyncio.sleep(5.0)
+    # taks helath update loop
+    # ---- Signal tasks
+    # routinely send engine_state to the control_panel
+
+    # ---- Health tasks
+    async def _heartbeat_loop(self, out_stream_pubsub: str) -> None:
+        while not self._terminate_evt.is_set():
+            if self.monitor.state != ConnectionState.CONNECTED_LOGON:
+                await asyncio.sleep(self.ping_wait_time)
+                continue
+            else:
+                try:
+                    ping_token = "ping_"+str(self.monitor.rid())
+                    parsed_server_msg: tuple[Any,...] = await self.monitor.conn.ping(token = ping_token)
+                    
+                    RTT = parsed_server_msg[-1] - parsed_server_msg[-2] # pong_time - ping_time
+                    
+                    await self.channel.broadcast_pubsub(
+                        (parsed_server_msg[-1], RTT), out_stream_pubsub)
+                except (ChannelBroadcastError, ChannelMissingSettingError) as e:
+                    logger.exception(str(e))
+                except Exception as e:
+                    logger.exception(str(e))
+                finally:
+                    await asyncio.sleep(self.ping_wait_time)
+
     # ------- Controls
     async def command_response(self, cmd: tuple[Any, ...]) -> None:
         match cmd[0]: # ("CMD:add_stream", "mkt_data:trade_tick:WTI")
